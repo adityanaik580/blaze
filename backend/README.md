@@ -1,32 +1,18 @@
 # SmartSupply AI API
 
-The API is an independent FastAPI service. The existing static demo can continue to run with `python server.py` on port 4173.
-
-## Run locally
+The API runs with the local SQLite database by default, so it does not require a separate database service. MongoDB is optional: set `MONGODB_URI` to use MongoDB when it is available. If MongoDB is unreachable, the API falls back to SQLite.
 
 ```powershell
 cd backend
-python -m venv .venv
-.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-uvicorn main:app --reload --host 127.0.0.1 --port 8000
+python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8000/docs` for the interactive API reference. The database is created as `smartsupply.db` on first startup. Set `SMARTSUPPLY_DB` to change its path, `SMARTSUPPLY_SECRET` to a long random secret, and `CORS_ORIGINS` to a comma-separated list of allowed frontend origins before deployment.
+To use MongoDB, copy `.env.example` to `.env`, set `MONGODB_URI`, and start with `python -m uvicorn main:app --env-file .env --reload --host 127.0.0.1 --port 8000`. SQLite stores data in `backend/smartsupply.db`; MongoDB uses the `users`, `movements`, `notifications`, `inventory`, `shipments`, `suppliers`, and `orders` collections. API docs: http://127.0.0.1:8000/docs.
 
-## Seeded demo accounts
+Demo accounts use password `demo1234`: `admin@smartsupply.demo`, `logistics@smartsupply.demo`, `inventory@smartsupply.demo`, `supplier@smartsupply.demo`, `customer@smartsupply.demo`.
 
-All seeded accounts use password `demo1234`:
-
-| Role | Email |
-|---|---|
-| Admin | `admin@smartsupply.demo` |
-| Logistics Manager | `logistics@smartsupply.demo` |
-| Inventory Manager | `inventory@smartsupply.demo` |
-| Supplier | `supplier@smartsupply.demo` |
-| Customer | `customer@smartsupply.demo` |
-
-The API issues a signed bearer token from `POST /api/auth/signin`. Send it as `Authorization: Bearer <access_token>`. `POST /api/auth/signup` permits only non-admin roles. Passwords are stored as salted PBKDF2 hashes. This is a hackathon demo implementation and is not a production identity system.
+Set a long random `SMARTSUPPLY_SECRET` before deployment. Demo shipment tracking, dates, and routes are simulated; no live carrier, GPS, traffic, or AI provider is connected. Signup/signin use the API; other existing frontend module views still contain demo presentation data.
 
 ## API areas
 
@@ -41,4 +27,4 @@ The API issues a signed bearer token from `POST /api/auth/signin`. Send it as `A
 - `/api/orders`: customer order creation and role-scoped order listing
 - `/api/distribution`, `/api/ai/insights`, `/api/notifications`
 
-Seeded shipment events, dates, branch inventory, and routes are illustrative demo data. Tracking positions advance from dispatch and ETA timestamps; no live carrier, GPS, traffic, or AI provider is connected. The customer dashboard uses authenticated, customer-scoped tracking. Customer orders create persistent demo order and shipment records in SQLite. Branch assignment chooses the nearest seeded branch that has enough demo stock. Delivery points use city-level coordinates until an address/geocoding source is configured.
+Seeded shipment events, dates, branch inventory, and routes are illustrative demo data. Tracking positions advance from dispatch and ETA timestamps; no live carrier, GPS, traffic, or AI provider is connected. The customer dashboard uses authenticated, customer-scoped tracking. Customer orders create persistent demo order and shipment records in the selected database. Branch assignment chooses the nearest seeded branch that has enough demo stock. Delivery points use city-level coordinates until an address/geocoding source is configured.

@@ -12,7 +12,7 @@ class AppHandler(SimpleHTTPRequestHandler):
 
     def send_head(self):
         requested = self.translate_path(self.path)
-        if not Path(requested).exists() and not Path(self.path).suffix:
+        if self.path == "/" or (not Path(requested).exists() and not Path(self.path).suffix):
             self.path = "/index.html"
         return super().send_head()
 
