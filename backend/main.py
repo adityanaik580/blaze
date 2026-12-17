@@ -10,9 +10,10 @@ import os
 import secrets
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -45,6 +46,12 @@ INVENTORY = [
     {"sku":"PKG-KF-12","name":"Kraft mailers · 12 × 16 in","warehouse":"Tacoma North","on_hand":820,"reserved":120,"reorder_level":300,"unit":"units"},
     {"sku":"PPR-LTR-20","name":"Copy paper · letter","warehouse":"Seattle Central","on_hand":0,"reserved":0,"reorder_level":200,"unit":"reams"},
 ]
+DEMAND_FORECAST = {
+    "PPR-A4-80":{"daily_demand":85,"lead_time_days":5},
+    "PPR-RC-75":{"daily_demand":35,"lead_time_days":5},
+    "PKG-KF-12":{"daily_demand":42,"lead_time_days":4},
+    "PPR-LTR-20":{"daily_demand":12,"lead_time_days":5},
+}
 SUPPLIERS = [
     {"name":"Evergreen Pulp","on_time_rate":96,"completed_deliveries":24,"average_delay_days":0.4,"email":"evergreen@supplier.demo"},
     {"name":"Cascadia Packaging","on_time_rate":89,"completed_deliveries":18,"average_delay_days":1.2,"email":"cascadia@supplier.demo"},
@@ -73,6 +80,8 @@ def initialize():
         db.execute("CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL,password_hash TEXT NOT NULL,supplier TEXT,customer_email TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
         db.execute("CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY AUTOINCREMENT,sku TEXT NOT NULL,kind TEXT NOT NULL,quantity INTEGER NOT NULL,reason TEXT NOT NULL,created_by TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
         db.execute("CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT,user_email TEXT,title TEXT NOT NULL,message TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,read INTEGER DEFAULT 0)")
+        db.execute("CREATE TABLE IF NOT EXISTS customer_orders(order_id TEXT PRIMARY KEY,shipment_id TEXT UNIQUE NOT NULL,customer_email TEXT NOT NULL,payload_json TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS customer_shipments(shipment_id TEXT PRIMARY KEY,customer_email TEXT NOT NULL,payload_json TEXT NOT NULL)")
         for email,name,role,supplier,customer in DEMO_USERS:
             db.execute("INSERT OR IGNORE INTO users(email,name,role,password_hash,supplier,customer_email) VALUES(?,?,?,?,?,?)",(email,name,role,password_hash("demo1234"),supplier,customer))
 def password_hash(password: str, salt: bytes | None=None) -> str:
@@ -108,6 +117,7 @@ def allow(user, *roles):
 class SignIn(BaseModel): email: EmailStr; password: str = Field(min_length=1)
 class SignUp(BaseModel): name: str=Field(min_length=2,max_length=120); email: EmailStr; password: str=Field(min_length=8); role: Literal["Customer","Inventory Manager","Logistics Manager","Supplier"]="Customer"
 class Movement(BaseModel): kind: Literal["received","dispatched","adjustment"]; quantity: int=Field(gt=0); reason: str=Field(min_length=3,max_length=300)
+class OrderCreate(BaseModel): sku: str; quantity: int=Field(gt=0,le=1000); destination: Literal["Seattle, WA","Bellevue, WA","Redmond, WA","Salem, OR","Portland, OR","Tacoma, WA","Spokane, WA"]
 class StatusUpdate(BaseModel): status: Literal["Created","Confirmed","Packed","Dispatched","In Transit","Delayed","Out for Delivery","Delivered","Exception","Cancelled"]
 
 @app.get("/api/health")
@@ -138,8 +148,12 @@ def dashboard(user=Depends(current_user)):
     return {"role":user["role"],"shipments":len([s for s in shipments if s["status"] not in ("Delivered","Cancelled")]),"in_transit":len([s for s in shipments if s["status"] in ("In Transit","Dispatched","Out for Delivery")]),"delayed":len([s for s in shipments if s["status"] in ("Delayed","Exception")]),"orders":len(orders),"low_stock":len([p for p in inv if p["on_hand"]-p["reserved"]<p["reorder_level"]]),"recent_orders":orders[:5],"recent_shipments":shipments[:5]}
 
 def visible_shipments(user):
-    items=SHIPMENTS
-    if user["role"]=="Customer": items=[s for s in items if s["customer_email"]==user["customer_email"]]
+    items=list(SHIPMENTS)
+    if user["role"] in ("Customer","Admin","Logistics Manager"):
+        with connect() as db:
+            rows=db.execute("SELECT payload_json FROM customer_shipments WHERE customer_email=?" if user["role"]=="Customer" else "SELECT payload_json FROM customer_shipments",(user["email"],) if user["role"]=="Customer" else ()).fetchall()
+        items.extend(json.loads(row["payload_json"]) for row in rows)
+    if user["role"]=="Customer": items=[s for s in items if s.get("customer_email") in (user.get("customer_email"),user["email"])]
     elif user["role"]=="Supplier": items=[s for s in items if s["supplier"]==user["supplier"]]
     elif user["role"] not in ("Admin","Logistics Manager"): raise HTTPException(403,"Your role cannot access shipments")
     return items
@@ -149,6 +163,9 @@ DESTINATION_COORDINATES = {
     "Bellevue, WA":[47.6101,-122.2015],
     "Redmond, WA":[47.674,-122.1215],
     "Salem, OR":[44.9429,-123.0351],
+    "Portland, OR":[45.5152,-122.6784],
+    "Tacoma, WA":[47.2529,-122.4443],
+    "Spokane, WA":[47.6588,-117.426],
 }
 SHIPMENT_SKUS = {"SHP-2048":"PPR-A4-80","SHP-2047":"PPR-RC-75","SHP-2046":"PKG-KF-12","SHP-2045":"PPR-A4-80","SHP-2044":"PPR-A4-80"}
 SHIPMENT_QUANTITIES = {"SHP-2048":240,"SHP-2047":120,"SHP-2046":600,"SHP-2045":180,"SHP-2044":80}
@@ -165,12 +182,16 @@ def distance_km(a, b):
     h = math.sin(dlat/2)**2 + math.cos(lat1)*math.cos(lat2)*math.sin(dlon/2)**2
     return 6371 * 2 * math.asin(math.sqrt(h))
 
+def nearest_stock_branch(sku, quantity, destination):
+    eligible=[branch for branch in BRANCHES if branch["stock"].get(sku,0)>=quantity]
+    if not eligible: raise HTTPException(409,"No fulfillment branch currently has enough stock for that quantity")
+    return min(eligible,key=lambda item:distance_km(item["coordinates"],destination))
+
 def shipment_tracking_record(shipment):
     destination = shipment.get("destination_coordinates") or DESTINATION_COORDINATES.get(shipment["destination"], BRANCHES[0]["coordinates"])
     sku = shipment.get("sku") or SHIPMENT_SKUS.get(shipment["id"], "PPR-A4-80")
     quantity = shipment.get("quantity") or SHIPMENT_QUANTITIES.get(shipment["id"], 1)
-    eligible = [branch for branch in BRANCHES if branch["stock"].get(sku, 0) >= quantity]
-    branch = min(eligible or BRANCHES, key=lambda item: distance_km(item["coordinates"], destination))
+    branch = nearest_stock_branch(sku,quantity,destination)
     eta = datetime.fromisoformat(shipment["estimated_delivery_at"].replace("Z", "+00:00"))
     start = datetime.fromisoformat(shipment["dispatched_at"].replace("Z", "+00:00"))
     if eta.tzinfo is None: eta = eta.replace(tzinfo=timezone.utc)
@@ -211,8 +232,12 @@ def public_branches():
     return [{k:b[k] for k in ("id","name","city","type","coordinates")} for b in BRANCHES]
 
 def visible_orders(user):
-    items=ORDERS
-    if user["role"]=="Customer": return [o for o in items if o["customer_email"]==user["customer_email"]]
+    items=list(ORDERS)
+    if user["role"] in ("Customer","Admin","Logistics Manager","Inventory Manager"):
+        with connect() as db:
+            rows=db.execute("SELECT payload_json FROM customer_orders WHERE customer_email=?" if user["role"]=="Customer" else "SELECT payload_json FROM customer_orders",(user["email"],) if user["role"]=="Customer" else ()).fetchall()
+        items.extend(json.loads(row["payload_json"]) for row in rows)
+    if user["role"]=="Customer": return [o for o in items if o.get("customer_email") in (user.get("customer_email"),user["email"])]
     if user["role"] not in ("Admin","Logistics Manager","Inventory Manager","Supplier"): raise HTTPException(403,"Your role cannot access orders")
     if user["role"]=="Supplier":
         supplier_shipments={s["id"] for s in SHIPMENTS if s["supplier"]==user["supplier"]}
@@ -251,6 +276,26 @@ def inventory(user=Depends(current_user)):
     allow(user,"Admin","Inventory Manager")
     return [{**p,"available":p["on_hand"]-p["reserved"],"status":"out_of_stock" if p["on_hand"]-p["reserved"]<=0 else "low_stock" if p["on_hand"]-p["reserved"]<p["reorder_level"] else "healthy"} for p in INVENTORY]
 
+@app.get("/api/inventory/predictions")
+def inventory_predictions(user=Depends(current_user)):
+    allow(user,"Admin","Inventory Manager")
+    results=[]
+    for item in INVENTORY:
+        config=DEMAND_FORECAST.get(item["sku"],{"daily_demand":0,"lead_time_days":0})
+        available=max(0,item["on_hand"]-item["reserved"])
+        demand=config["daily_demand"]
+        lead=config["lead_time_days"]
+        days_to_stockout=round(available/demand,1) if demand else None
+        days_to_reorder=round(max(0,(available-item["reorder_level"])/demand),1) if demand else None
+        target=item["reorder_level"]+demand*lead
+        quantity=max(0,math.ceil(target-available))
+        if available <= 0: risk="out_of_stock"
+        elif days_to_stockout is not None and days_to_stockout <= lead: risk="stockout_risk"
+        elif days_to_reorder is not None and days_to_reorder <= lead: risk="reorder_now"
+        else: risk="healthy"
+        results.append({"sku":item["sku"],"name":item["name"],"warehouse":item["warehouse"],"unit":item["unit"],"on_hand":item["on_hand"],"reserved":item["reserved"],"available":available,"reorder_level":item["reorder_level"],"estimated_daily_demand":demand,"lead_time_days":lead,"days_until_reorder_level":days_to_reorder,"estimated_days_until_stockout":days_to_stockout,"projected_available_7d":max(0,round(available-demand*7)),"projected_available_14d":max(0,round(available-demand*14)),"suggested_reorder_quantity":quantity,"risk":risk})
+    return {"method":"rate-based forecast from seeded average daily demand","forecast_horizon_days":14,"items":results}
+
 @app.get("/api/inventory/{sku}/movements")
 def movements(sku: str,user=Depends(current_user)):
     allow(user,"Admin","Inventory Manager")
@@ -280,6 +325,24 @@ def supplier_performance(user=Depends(current_user)):
 
 @app.get("/api/orders")
 def orders(user=Depends(current_user)): return visible_orders(user)
+
+@app.post("/api/orders",status_code=201)
+def place_customer_order(payload: OrderCreate,user=Depends(current_user)):
+    allow(user,"Customer")
+    product=next((item for item in INVENTORY if item["sku"]==payload.sku),None)
+    if not product: raise HTTPException(404,"Product not found")
+    destination=DESTINATION_COORDINATES[payload.destination]
+    branch=nearest_stock_branch(payload.sku,payload.quantity,destination)
+    now=datetime.now(timezone.utc)
+    eta=now+timedelta(hours=max(2,round(distance_km(branch["coordinates"],destination)/55+1,1)))
+    order_id=f"ORD-{uuid4().hex[:6].upper()}"
+    shipment_id=f"SHP-{uuid4().hex[:6].upper()}"
+    order={"id":order_id,"customer":user["name"],"customer_email":user["email"],"items":f"{product['name']} · {payload.quantity} {product['unit']}","status":"In progress","delivery_date":eta.date().isoformat(),"shipment_id":shipment_id}
+    shipment={"id":shipment_id,"order_id":order_id,"product":product["name"],"supplier":"Dunder Mifflin fulfillment network","origin":branch["city"],"destination":payload.destination,"status":"In Transit","dispatched_at":now.isoformat(),"estimated_delivery_at":eta.isoformat(),"updated_at":now.isoformat(),"customer_email":user["email"],"sku":payload.sku,"quantity":payload.quantity,"destination_coordinates":destination,"events":[{"status":"Dispatched","description":f"Order assigned to the nearest stocked branch: {branch['name']}","event_time":now.isoformat(),"location":branch["city"]}]}
+    with connect() as db:
+        db.execute("INSERT INTO customer_orders(order_id,shipment_id,customer_email,payload_json) VALUES(?,?,?,?)",(order_id,shipment_id,user["email"],json.dumps(order)))
+        db.execute("INSERT INTO customer_shipments(shipment_id,customer_email,payload_json) VALUES(?,?,?)",(shipment_id,user["email"],json.dumps(shipment)))
+    return {"order":order,"shipment":shipment,"tracking":shipment_tracking_record(shipment)}
 
 @app.get("/api/distribution")
 def distribution(user=Depends(current_user)):

@@ -36,7 +36,9 @@ The API issues a signed bearer token from `POST /api/auth/signin`. Send it as `A
 - `/api/shipments/tracking`: role-scoped current position, remaining ETA, route, and nearest eligible fulfillment branch (refresh every 30 seconds)
 - `/api/branches`: public branch locations for the tracking map; inventory quantities are not exposed
 - `/api/inventory`: role-restricted stock and explicit stock movements
+- `/api/inventory/predictions`: role-restricted 7/14-day stock projections and restock quantities from transparent seeded demand and lead-time assumptions
 - `/api/suppliers` and `/api/suppliers/performance`: supplier summaries
-- `/api/orders`, `/api/distribution`, `/api/ai/insights`, `/api/notifications`
+- `/api/orders`: customer order creation and role-scoped order listing
+- `/api/distribution`, `/api/ai/insights`, `/api/notifications`
 
-Seeded shipment events, dates, branch inventory, and routes are illustrative demo data. Tracking positions advance from dispatch and ETA timestamps; no live carrier, GPS, traffic, or AI provider is connected. The customer dashboard uses the authenticated, customer-scoped tracking endpoint. Branch assignment chooses the nearest seeded branch that has enough demo stock for the shipment. Customer delivery points use city-level coordinates until an address/geocoding source is configured.
+Seeded shipment events, dates, branch inventory, and routes are illustrative demo data. Tracking positions advance from dispatch and ETA timestamps; no live carrier, GPS, traffic, or AI provider is connected. The customer dashboard uses authenticated, customer-scoped tracking. Customer orders create persistent demo order and shipment records in SQLite. Branch assignment chooses the nearest seeded branch that has enough demo stock. Delivery points use city-level coordinates until an address/geocoding source is configured.

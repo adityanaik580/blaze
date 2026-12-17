@@ -121,6 +121,7 @@ function shipmentTable(items, full = true) {
 function modulePage(path) {
   if (path === '/app/shipments' && getUser()?.role === 'Customer') return customerTrackingPage(false);
   if (path === '/app/shipments') return shipmentTrackingPage();
+  if (path === '/app/inventory') return inventoryPredictorPage();
   if (path === '/app/shipments') return `<div class="page-heading"><div><div class="eyebrow">MOVEMENT & VISIBILITY</div><h1>Shipments</h1><p>Monitor delivery progress, estimated arrivals, and exceptions.</p></div><button class="button button-dark" data-action="export">Export list ↓</button></div><section class="panel full-panel"><div class="panel-toolbar"><div class="filter-tabs"><button class="selected" data-filter="all">All <b>4</b></button><button data-filter="delayed">Delayed <b>1</b></button><button data-filter="in transit">In transit <b>1</b></button><button data-filter="delivered">Delivered <b>1</b></button></div><label class="table-search">${icon('search')}<input id="table-search" placeholder="Search shipments..." /></label></div>${shipmentTable(data.shipments)}</section><p class="data-note">Shipment movement is simulated demo data. No live GPS source is connected.</p>`;
   if (path.startsWith('/app/shipments/')) return shipmentDetail(path.split('/').pop());
   if (path === '/app/inventory') return `<div class="page-heading"><div><div class="eyebrow">STOCK & AVAILABILITY</div><h1>Inventory</h1><p>Available stock is on-hand quantity minus reserved quantity.</p></div><button class="button button-dark" data-action="adjust">＋ Record stock movement</button></div><div class="inventory-summary"><div class="summary-card"><small>PRODUCTS TRACKED</small><b>42 <em>SKUs</em></b></div><div class="summary-card warn-summary"><small>LOW STOCK</small><b>7 <em>below threshold</em></b></div><div class="summary-card critical-summary"><small>OUT OF STOCK</small><b>2 <em>need reorder</em></b></div><div class="summary-card"><small>INCOMING</small><b>1,480 <em>units</em></b></div></div><section class="panel full-panel"><div class="panel-heading"><div><h2>Stock by product</h2><p>Available stock = on-hand − reserved</p></div><label class="table-search">${icon('search')}<input id="table-search" placeholder="Search products or SKU..." /></label></div><div class="table-scroll"><table class="data-table inventory-table"><thead><tr><th>PRODUCT / SKU</th><th>WAREHOUSE</th><th>ON HAND</th><th>RESERVED</th><th>AVAILABLE</th><th>REORDER LEVEL</th><th>STATUS</th></tr></thead><tbody>${data.inventory.map(p => { const available = p.onhand - p.reserved; const status = available === 0 ? ['Out of stock', 'red'] : available < p.threshold ? ['Low stock', 'amber'] : ['Healthy', 'green']; return `<tr data-search="${escapeHtml(`${p.sku} ${p.name} ${p.warehouse}`.toLowerCase())}"><td><a href="/app/inventory/${p.sku}" data-route="/app/inventory/${p.sku}" class="table-id">${p.name}</a><small>${p.sku}</small></td><td>${p.warehouse}</td><td>${p.onhand.toLocaleString()} ${p.unit}</td><td>${p.reserved.toLocaleString()} ${p.unit}</td><td><b>${available.toLocaleString()} ${p.unit}</b></td><td>${p.threshold.toLocaleString()} ${p.unit}</td><td>${badge(status[0], status[1])}</td></tr>`; }).join('')}</tbody></table></div></section><p class="data-note">Stock levels are demo data. Shipment status changes do not adjust inventory; record movements explicitly.</p>`;
@@ -135,11 +136,21 @@ function modulePage(path) {
   return dashboard();
 }
 
+function inventoryPredictorPage() {
+  const low = data.inventory.filter(item => item.onhand - item.reserved > 0 && item.onhand - item.reserved < item.threshold).length;
+  const empty = data.inventory.filter(item => item.onhand - item.reserved <= 0).length;
+  return `<div class="page-heading"><div><div class="eyebrow">STOCK & AVAILABILITY <span class="demo-tag">4 DEMO SKUS</span></div><h1>Inventory & restock planner</h1><p>Spot shortages early and plan replenishment using estimated demand and supplier lead times.</p></div><button class="button button-dark" data-action="adjust">＋ Record stock movement</button></div>
+    <div class="inventory-summary"><div class="summary-card"><small>PRODUCTS TRACKED</small><b>4 <em>SKUs</em></b></div><div class="summary-card warn-summary"><small>BELOW REORDER LEVEL</small><b>${low} <em>products</em></b></div><div class="summary-card critical-summary"><small>OUT OF STOCK</small><b>${empty} <em>products</em></b></div><div class="summary-card"><small>FORECAST WINDOW</small><b>14 <em>days</em></b></div></div>
+    <section class="panel predictor-panel"><div class="panel-heading"><div><h2>Shortage forecast & restock recommendations</h2><p>Projected from estimated daily demand; recommendations include replenishment lead time.</p></div><span class="demo-tag">RULE-BASED FORECAST</span></div><div id="inventory-predictions" class="predictor-content" role="status"><div class="predictor-loading">Calculating stock cover and suggested order quantities…</div></div></section>
+    <section class="panel full-panel inventory-list-panel"><div class="panel-heading"><div><h2>Current stock</h2><p>Available stock = on-hand minus reserved.</p></div><label class="table-search">${icon('search')}<input id="table-search" placeholder="Search products or SKU..." /></label></div><div class="table-scroll"><table class="data-table inventory-table"><thead><tr><th>PRODUCT / SKU</th><th>WAREHOUSE</th><th>ON HAND</th><th>RESERVED</th><th>AVAILABLE</th><th>REORDER LEVEL</th><th>STATUS</th></tr></thead><tbody>${data.inventory.map(p => { const available = p.onhand - p.reserved; const status = available === 0 ? ['Out of stock', 'red'] : available < p.threshold ? ['Low stock', 'amber'] : ['Healthy', 'green']; return `<tr data-search="${escapeHtml(`${p.sku} ${p.name} ${p.warehouse}`.toLowerCase())}"><td><span class="table-id">${escapeHtml(p.name)}</span><small>${escapeHtml(p.sku)}</small></td><td>${escapeHtml(p.warehouse)}</td><td>${p.onhand.toLocaleString()} ${p.unit}</td><td>${p.reserved.toLocaleString()} ${p.unit}</td><td><b>${available.toLocaleString()} ${p.unit}</b></td><td>${p.threshold.toLocaleString()} ${p.unit}</td><td>${badge(status[0], status[1])}</td></tr>`; }).join('')}</tbody></table></div></section><p class="data-note">Forecast demand and branch stock are demo assumptions. Use real sales history and supplier lead times before making purchasing decisions.</p>`;
+}
+
 function customerTrackingPage(isDashboard = false, firstName = '') {
   const heading = isDashboard
-    ? `<div class="page-heading"><div><div class="eyebrow">CUSTOMER DELIVERY VIEW <span class="demo-tag">DEMO TRACKING</span></div><h1>Your packages, ${escapeHtml(firstName || 'in view')}</h1><p>See each package’s current route, nearest dispatch branch, and estimated arrival.</p></div></div>`
-    : `<div class="page-heading"><div><div class="eyebrow">YOUR SHIPMENTS</div><h1>Package tracking</h1><p>Current location and estimated arrival for your deliveries.</p></div></div>`;
-  return `<div class="customer-live-page">${heading}<div class="customer-tracking-status" id="customer-tracking-status" role="status">Loading your package locations…</div><div class="customer-tracking-grid" id="customer-tracking-grid" hidden><section class="panel customer-map-panel"><div class="panel-heading"><div><h2>Live delivery map</h2><p id="customer-map-updated">Refreshing every 30 seconds</p></div><span class="live-pill"><i></i> Demo simulation</span></div><div id="customer-tracking-map" role="application" aria-label="Map showing your delivery packages and Dunder Mifflin branches"></div><div class="branch-map-legend"><span><i class="branch-dot main"></i> Main branch · Seattle</span><span><i class="branch-dot sub"></i> Sub-branches</span><span><i class="package-dot"></i> Your package</span></div></section><section class="panel customer-packages-panel"><div class="panel-heading"><div><h2>Your deliveries</h2><p id="customer-package-count">Packages assigned to your account</p></div></div><div id="customer-package-list"></div></section></div><p class="data-note">Demo package positions move along estimated routes and refresh every 30 seconds. Live GPS requires a connected carrier or tracking device. The nearest branch with enough demo stock is selected for each shipment.</p></div>`;
+    ? `<div class="page-heading"><div><div class="eyebrow">CUSTOMER DELIVERY VIEW <span class="demo-tag">DEMO TRACKING</span></div><h1>Your packages, ${escapeHtml(firstName || 'in view')}</h1><p>See each package’s current route, nearest dispatch branch, and estimated arrival.</p></div><button class="button button-dark" data-action="toggle-order-form">＋ Order a package</button></div>`
+    : `<div class="page-heading"><div><div class="eyebrow">YOUR SHIPMENTS</div><h1>Package tracking</h1><p>Current location and estimated arrival for your deliveries.</p></div><button class="button button-dark" data-action="toggle-order-form">＋ Order a package</button></div>`;
+  const orderForm = `<form id="customer-order-form" class="customer-order-form" hidden><div><b>Place a demo order</b><small>We’ll choose the nearest Dunder Mifflin branch with stock and add its shipment to your map.</small></div><label>Product<select name="sku" required><option value="PPR-A4-80">Premium copy paper · A4</option><option value="PPR-RC-75">Recycled letter paper</option><option value="PKG-KF-12">Kraft mailers</option></select></label><label>Quantity<input name="quantity" type="number" min="1" max="1000" value="80" required /></label><label>Delivery city<select name="destination" required><option>Seattle, WA</option><option>Bellevue, WA</option><option>Redmond, WA</option><option>Salem, OR</option><option>Portland, OR</option><option>Tacoma, WA</option><option>Spokane, WA</option></select></label><button class="button button-dark" type="submit">Place order ${icon('arrow')}</button><div id="customer-order-error" role="alert"></div></form>`;
+  return `<div class="customer-live-page">${heading}${orderForm}<div class="customer-tracking-status" id="customer-tracking-status" role="status">Loading your package locations…</div><div class="customer-tracking-grid" id="customer-tracking-grid" hidden><section class="panel customer-map-panel"><div class="panel-heading"><div><h2>Live delivery map</h2><p id="customer-map-updated">Refreshing every 30 seconds</p></div><span class="live-pill"><i></i> Demo simulation</span></div><div id="customer-tracking-map" role="application" aria-label="Map showing your delivery packages and Dunder Mifflin branches"></div><div class="branch-map-legend"><span><i class="branch-dot main"></i> Main branch · Seattle</span><span><i class="branch-dot sub"></i> Sub-branches</span><span><i class="package-dot"></i> Your package</span></div></section><section class="panel customer-packages-panel"><div class="panel-heading"><div><h2>Your deliveries</h2><p id="customer-package-count">Packages assigned to your account</p></div></div><div id="customer-package-list"></div></section></div><p class="data-note">Demo package positions move along estimated routes and refresh every 30 seconds. Live GPS requires a connected carrier or tracking device. The nearest branch with enough demo stock is selected for each shipment.</p></div>`;
 }
 
 function initCustomerTracking() {
@@ -288,6 +299,8 @@ function bindEvents() {
   document.querySelectorAll('[data-action="signout"]').forEach(el => el.addEventListener('click', () => { sessionStorage.removeItem('smartsupply-user'); sessionStorage.removeItem('smartsupply-token'); go('/'); }));
   document.querySelector('[data-action="dismiss"]')?.addEventListener('click', e => e.target.closest('.alert-banner').remove());
   document.querySelector('[data-action="menu"]')?.addEventListener('click', () => document.querySelector('.sidebar').classList.toggle('mobile-open'));
+  document.querySelector('[data-action="toggle-order-form"]')?.addEventListener('click', () => { const form = document.querySelector('#customer-order-form'); form.hidden = !form.hidden; if (!form.hidden) form.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+  document.querySelector('#customer-order-form')?.addEventListener('submit', handleCustomerOrder);
   const search = document.querySelector('#table-search');
   search?.addEventListener('input', () => { const query = search.value.toLowerCase(); document.querySelectorAll('tbody tr').forEach(row => { row.hidden = !row.dataset.search?.includes(query); }); });
   document.querySelectorAll('[data-filter]').forEach(button => button.addEventListener('click', () => { document.querySelectorAll('[data-filter]').forEach(b => b.classList.remove('selected')); button.classList.add('selected'); const filter = button.dataset.filter; document.querySelectorAll('tbody tr').forEach(row => { row.hidden = filter !== 'all' && !row.dataset.search?.includes(filter); }); }));
@@ -297,6 +310,54 @@ function bindEvents() {
   document.querySelector('[data-action="mark-read"]')?.addEventListener('click', () => { document.querySelectorAll('.unread-dot').forEach(dot => dot.remove()); showToast('Notifications marked as read for this view.'); });
   initShipmentMap();
   initCustomerTracking();
+  initInventoryPredictor();
+}
+
+function initInventoryPredictor() {
+  const container = document.querySelector('#inventory-predictions');
+  if (!container) return;
+  const token = sessionStorage.getItem('smartsupply-token');
+  fetch('http://127.0.0.1:8000/api/inventory/predictions', { headers: { Authorization: `Bearer ${token}` } })
+    .then(async response => {
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.detail || 'Could not load inventory forecasts.');
+      return result;
+    })
+    .then(result => {
+      const fmtDays = value => value == null ? '—' : value <= 0 ? 'Now' : `${value} days`;
+      const riskLabel = risk => ({out_of_stock:'Out of stock',stockout_risk:'Stockout risk',reorder_now:'Restock now',healthy:'Healthy'}[risk] || risk);
+      const riskTone = risk => risk === 'out_of_stock' || risk === 'stockout_risk' ? 'red' : risk === 'reorder_now' ? 'amber' : 'green';
+      container.innerHTML = `<div class="predictor-method">${escapeHtml(result.method)} · ${result.forecast_horizon_days}-day horizon</div><div class="table-scroll"><table class="data-table predictor-table"><thead><tr><th>PRODUCT</th><th>AVAILABLE</th><th>EST. DEMAND / DAY</th><th>BELOW REORDER IN</th><th>STOCKOUT IN</th><th>PROJECTED IN 7 DAYS</th><th>RESTOCK SUGGESTION</th></tr></thead><tbody>${result.items.map(item => `<tr><td><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.sku)} · ${escapeHtml(item.warehouse)}</small></td><td>${item.available.toLocaleString()} ${escapeHtml(item.unit)}</td><td>${item.estimated_daily_demand.toLocaleString()} ${escapeHtml(item.unit)}</td><td>${fmtDays(item.days_until_reorder_level)}</td><td>${fmtDays(item.estimated_days_until_stockout)}</td><td>${item.projected_available_7d.toLocaleString()} ${escapeHtml(item.unit)}</td><td><span class="restock-qty">${item.suggested_reorder_quantity.toLocaleString()} ${escapeHtml(item.unit)}</span><small>${badge(riskLabel(item.risk), riskTone(item.risk))}</small></td></tr>`).join('')}</tbody></table></div>`;
+    })
+    .catch(error => { container.innerHTML = `<div class="predictor-error">${escapeHtml(error.message)} <button type="button" id="retry-inventory-predictor">Retry</button></div>`; document.querySelector('#retry-inventory-predictor')?.addEventListener('click', initInventoryPredictor, { once: true }); });
+}
+
+async function handleCustomerOrder(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const error = document.querySelector('#customer-order-error');
+  const button = form.querySelector('button[type="submit"]');
+  error.textContent = '';
+  const values = Object.fromEntries(new FormData(form).entries());
+  const quantity = Number(values.quantity);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000) { error.textContent = 'Enter a quantity from 1 to 1,000.'; return; }
+  button.disabled = true;
+  button.textContent = 'Placing order…';
+  try {
+    const response = await fetch('http://127.0.0.1:8000/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionStorage.getItem('smartsupply-token')}` },
+      body: JSON.stringify({ sku: values.sku, quantity, destination: values.destination }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.detail || 'The order could not be placed.');
+    go('/app/shipments');
+    showToast(`${result.order.id} placed. Tracking now shows dispatch from ${result.tracking.origin_branch.name}.`);
+  } catch (err) {
+    error.textContent = err instanceof TypeError ? 'Could not reach the order service. Check that the backend is running.' : err.message;
+    button.disabled = false;
+    button.innerHTML = `Place order ${icon('arrow')}`;
+  }
 }
 
 function initShipmentMap() {

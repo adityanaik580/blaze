@@ -41,6 +41,16 @@
 .leaflet-control-attribution{font-size:7px!important}
 .customer-live-page{display:flex;flex-direction:column;gap:13px}
 .customer-live-page>.page-heading{margin-bottom:0}
+.customer-order-form{display:grid;grid-template-columns:minmax(180px,1.4fr) minmax(150px,1fr) 105px minmax(140px,1fr) auto;align-items:end;gap:10px;padding:14px 16px;background:#fff;border:1px solid #dfe8df;border-radius:9px;box-shadow:0 3px 12px #26382c08}
+.customer-order-form[hidden]{display:none}
+.customer-order-form>div:first-child{display:flex;flex-direction:column;gap:5px;align-self:center}
+.customer-order-form>div:first-child>b{font:700 11px Manrope,sans-serif;color:#354139}
+.customer-order-form>div:first-child>small{max-width:240px;color:#7c887f;font-size:8px;line-height:1.5}
+.customer-order-form label{display:flex;flex-direction:column;gap:5px;color:#657267;font-size:8px;font-weight:700}
+.customer-order-form input,.customer-order-form select{width:100%;height:34px;padding:0 8px;border:1px solid #dfe6df;border-radius:6px;background:white;color:#3e4c41;font:8px 'DM Sans',sans-serif}
+.customer-order-form .button{height:34px;white-space:nowrap;padding:0 11px;font-size:8px}
+.customer-order-form #customer-order-error{grid-column:1/-1;color:#b45149;font-size:8px}
+.customer-order-form #customer-order-error:empty{display:none}
 .customer-tracking-status{display:flex;flex-direction:column;gap:7px;min-height:80px;justify-content:center;padding:17px;background:#fff;border:1px solid #e7ece6;border-radius:9px;color:#738077;font-size:10px}
 .customer-tracking-status b{color:#a9524b;font-size:10px}
 .customer-tracking-status span{font-size:9px}
@@ -81,7 +91,29 @@
 .customer-eta{display:flex;flex-direction:column;align-items:flex-end;gap:5px;max-width:115px;text-align:right}
 .customer-eta>b{color:#354a39;font-size:8px}
 .customer-eta>small{color:#929b94;font-size:7px}
+.predictor-panel{margin-bottom:13px;padding:0;overflow:hidden}
+.predictor-panel>.panel-heading{padding:16px 17px 12px;border-bottom:1px solid #edf0ec}
+.predictor-panel>.panel-heading h2{font-size:12px}
+.predictor-panel>.panel-heading p{font-size:8px;line-height:1.5}
+.predictor-panel>.panel-heading .demo-tag{white-space:nowrap}
+.predictor-content{min-height:80px}
+.predictor-method{padding:10px 16px 0;color:#879289;font-size:8px}
+.predictor-table th{padding-top:10px;padding-bottom:10px}
+.predictor-table td{vertical-align:middle;padding-top:12px;padding-bottom:12px}
+.predictor-table td:first-child{min-width:190px;white-space:normal}
+.predictor-table td:first-child b{display:block;font-size:8px;color:#435147}
+.predictor-table td>small{display:block;margin-top:4px;color:#89948c;font-size:7px}
+.predictor-table td:last-child{min-width:140px}
+.predictor-table .badge{margin-top:3px}
+.restock-qty{display:block;color:#365a3c;font-size:9px;font-weight:800}
+.predictor-loading,.predictor-error{padding:23px 16px;color:#7c887f;font-size:9px}
+.predictor-error{color:#ad5750}
+.predictor-error button{margin-left:8px;border:0;background:none;color:#47734f;font-weight:700;cursor:pointer}
+.inventory-list-panel{margin-top:13px}
+.inventory-list-panel .panel-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 17px 12px}
 @media(max-width:900px){.customer-tracking-grid{grid-template-columns:1fr}.customer-packages-panel #customer-package-list{max-height:380px}}
+@media(max-width:900px){.customer-order-form{grid-template-columns:repeat(2,minmax(0,1fr))}.customer-order-form>div:first-child{grid-column:1/-1}.customer-order-form .button{justify-self:start}}
 @media(max-width:680px){#customer-tracking-map{height:360px}.customer-map-panel>.panel-heading{gap:8px}.customer-map-panel .live-pill{font-size:6px}.customer-eta{max-width:92px}}
+@media(max-width:520px){.customer-order-form{grid-template-columns:1fr}.customer-order-form>div:first-child{grid-column:auto}.customer-order-form #customer-order-error{grid-column:auto}.customer-live-page>.page-heading>.button{padding:8px;font-size:7px}}
 @media(max-width:900px){.shipment-map-layout{grid-template-columns:minmax(0,1fr) 290px}}
 @media(max-width:680px){.shipment-map-toolbar{align-items:flex-start;flex-direction:column}.shipment-map-toolbar .table-search{align-self:flex-end}.shipment-map-layout{grid-template-columns:1fr}.map-frame,#shipment-map{min-height:390px}.map-shipment-list{max-height:310px;border-left:0;border-top:1px solid #edf0ec}.map-legend .map-legend-note{width:100%;margin-left:0}}
