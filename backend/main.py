@@ -5,10 +5,12 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import secrets
 import sqlite3
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -21,7 +23,7 @@ ROOT = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("SMARTSUPPLY_DB", ROOT / "smartsupply.db"))
 SECRET = os.getenv("SMARTSUPPLY_SECRET", "local-demo-secret-change-before-deployment")
 app = FastAPI(title="SmartSupply AI API", version="1.0.0", description="Demo supply-chain API; simulated data, not live carrier or GPS data.")
-app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "http://127.0.0.1:4173,http://localhost:4173").split(","), allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "http://127.0.0.1:4173,http://localhost:4173,http://127.0.0.1:4174,http://localhost:4174").split(","), allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 bearer = HTTPBearer(auto_error=False)
 
 SHIPMENTS = [
@@ -29,6 +31,13 @@ SHIPMENTS = [
     {"id":"SHP-2047","order_id":"ORD-8129","product":"Recycled letter paper","supplier":"Evergreen Pulp","origin":"Tacoma, WA","destination":"Bellevue, WA","status":"In Transit","dispatched_at":"2026-12-16T09:00:00","estimated_delivery_at":"2026-12-19T11:00:00","updated_at":"2026-12-17T12:18:00","customer_email":"customer@smartsupply.demo","events":[{"status":"Dispatched","description":"Carrier pickup (simulated)","event_time":"2026-12-16T09:00:00","location":"Tacoma, WA"}]},
     {"id":"SHP-2046","order_id":"ORD-8125","product":"Kraft mailers","supplier":"Cascadia Packaging","origin":"Spokane, WA","destination":"Seattle, WA","status":"In Transit","dispatched_at":"2026-12-16T08:30:00","estimated_delivery_at":"2026-12-18T14:00:00","updated_at":"2026-12-17T11:00:00","customer_email":"customer@smartsupply.demo","events":[]},
     {"id":"SHP-2045","order_id":"ORD-8118","product":"Premium copy paper","supplier":"Evergreen Pulp","origin":"Tacoma, WA","destination":"Redmond, WA","status":"Delivered","dispatched_at":"2026-12-15T08:00:00","estimated_delivery_at":"2026-12-16T09:22:00","delivered_at":"2026-12-16T09:22:00","updated_at":"2026-12-16T09:22:00","customer_email":"customer@smartsupply.demo","events":[]},
+]
+SHIPMENTS.append({"id":"SHP-2044","order_id":"ORD-8117","product":"Premium copy paper","supplier":"Evergreen Pulp","origin":"Seattle, WA","destination":"Salem, OR","status":"In Transit","dispatched_at":"2026-12-17T09:00:00","estimated_delivery_at":"2026-12-18T13:00:00","updated_at":"2026-12-17T09:00:00","customer_email":"customer@smartsupply.demo","sku":"PPR-A4-80","quantity":80,"destination_coordinates":[44.9429,-123.0351],"events":[{"status":"Dispatched","description":"Dispatched from the nearest Dunder Mifflin fulfillment branch (simulated)","event_time":"2026-12-17T09:00:00","location":"Portland, OR"}]})
+BRANCHES = [
+    {"id":"DM-MAIN","name":"Dunder Mifflin Main Branch","city":"Seattle, WA","type":"Main branch","coordinates":[47.6062,-122.3321],"stock":{"PPR-A4-80":300,"PPR-RC-75":180,"PKG-KF-12":200}},
+    {"id":"DM-TAC","name":"Tacoma North Branch","city":"Tacoma, WA","type":"Sub-branch","coordinates":[47.2529,-122.4443],"stock":{"PPR-A4-80":200,"PPR-RC-75":250,"PKG-KF-12":700}},
+    {"id":"DM-PDX","name":"Portland South Branch","city":"Portland, OR","type":"Sub-branch","coordinates":[45.5152,-122.6784],"stock":{"PPR-A4-80":260,"PPR-RC-75":40,"PKG-KF-12":60}},
+    {"id":"DM-SPO","name":"Spokane East Branch","city":"Spokane, WA","type":"Sub-branch","coordinates":[47.6588,-117.426],"stock":{"PPR-A4-80":200,"PPR-RC-75":100,"PKG-KF-12":420}},
 ]
 INVENTORY = [
     {"sku":"PPR-A4-80","name":"Premium copy paper · A4","warehouse":"Seattle Central","on_hand":1240,"reserved":180,"reorder_level":400,"unit":"reams"},
@@ -47,6 +56,7 @@ ORDERS = [
     {"id":"ORD-8125","customer":"Juniper Learning","customer_email":"customer@smartsupply.demo","items":"Kraft mailers · 600 units","amount":2100,"status":"Confirmed","delivery_date":"2026-12-18","shipment_id":"SHP-2046"},
     {"id":"ORD-8118","customer":"Rainier Office Group","customer_email":"customer@smartsupply.demo","items":"Premium copy paper · 180 reams","amount":2880,"status":"Delivered","delivery_date":"2026-12-16","shipment_id":"SHP-2045"},
 ]
+ORDERS.append({"id":"ORD-8117","customer":"Jamie Rivera","customer_email":"customer@smartsupply.demo","items":"Premium copy paper · 80 reams","amount":1280,"status":"In progress","delivery_date":"2026-12-18","shipment_id":"SHP-2044"})
 DEMO_USERS = [
     ("admin@smartsupply.demo","Avery Morgan","Admin",None,None),
     ("logistics@smartsupply.demo","Jordan Lee","Logistics Manager",None,None),
@@ -134,6 +144,72 @@ def visible_shipments(user):
     elif user["role"] not in ("Admin","Logistics Manager"): raise HTTPException(403,"Your role cannot access shipments")
     return items
 
+DESTINATION_COORDINATES = {
+    "Seattle, WA":[47.615,-122.315],
+    "Bellevue, WA":[47.6101,-122.2015],
+    "Redmond, WA":[47.674,-122.1215],
+    "Salem, OR":[44.9429,-123.0351],
+}
+SHIPMENT_SKUS = {"SHP-2048":"PPR-A4-80","SHP-2047":"PPR-RC-75","SHP-2046":"PKG-KF-12","SHP-2045":"PPR-A4-80","SHP-2044":"PPR-A4-80"}
+SHIPMENT_QUANTITIES = {"SHP-2048":240,"SHP-2047":120,"SHP-2046":600,"SHP-2045":180,"SHP-2044":80}
+ROUTE_CHECKPOINTS = {
+    ("DM-PDX","Salem, OR"):[("Woodburn, OR",[45.143,-122.855])],
+    ("DM-TAC","Bellevue, WA"):[("Renton, WA",[47.4829,-122.2171])],
+    ("DM-TAC","Seattle, WA"):[("Kent, WA",[47.3809,-122.2348])],
+    ("DM-SPO","Seattle, WA"):[("Ellensburg, WA",[46.9965,-120.5478])],
+}
+
+def distance_km(a, b):
+    lat1, lon1 = map(math.radians, a); lat2, lon2 = map(math.radians, b)
+    dlat, dlon = lat2-lat1, lon2-lon1
+    h = math.sin(dlat/2)**2 + math.cos(lat1)*math.cos(lat2)*math.sin(dlon/2)**2
+    return 6371 * 2 * math.asin(math.sqrt(h))
+
+def shipment_tracking_record(shipment):
+    destination = shipment.get("destination_coordinates") or DESTINATION_COORDINATES.get(shipment["destination"], BRANCHES[0]["coordinates"])
+    sku = shipment.get("sku") or SHIPMENT_SKUS.get(shipment["id"], "PPR-A4-80")
+    quantity = shipment.get("quantity") or SHIPMENT_QUANTITIES.get(shipment["id"], 1)
+    eligible = [branch for branch in BRANCHES if branch["stock"].get(sku, 0) >= quantity]
+    branch = min(eligible or BRANCHES, key=lambda item: distance_km(item["coordinates"], destination))
+    eta = datetime.fromisoformat(shipment["estimated_delivery_at"].replace("Z", "+00:00"))
+    start = datetime.fromisoformat(shipment["dispatched_at"].replace("Z", "+00:00"))
+    if eta.tzinfo is None: eta = eta.replace(tzinfo=timezone.utc)
+    if start.tzinfo is None: start = start.replace(tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    duration = max((eta-start).total_seconds(), 1)
+    if shipment["status"] == "Delivered": progress = 1.0
+    elif shipment["status"] in ("Created", "Confirmed", "Packed"): progress = 0.0
+    else: progress = min(0.97, max(0.02, (now-start).total_seconds()/duration))
+    origin = branch["coordinates"]
+    checkpoints = ROUTE_CHECKPOINTS.get((branch["id"],shipment["destination"]), [])
+    path = [origin] + [point for _,point in checkpoints] + [destination]
+    segments = [distance_km(path[i],path[i+1]) for i in range(len(path)-1)]
+    total_distance = max(sum(segments), 0.001)
+    distance_to_current = progress * total_distance
+    current = destination
+    for i, segment in enumerate(segments):
+        if distance_to_current <= segment or i == len(segments)-1:
+            portion = min(1,max(0,distance_to_current/max(segment,0.001)))
+            current = [path[i][0]+(path[i+1][0]-path[i][0])*portion,path[i][1]+(path[i+1][1]-path[i][1])*portion]
+            break
+        distance_to_current -= segment
+    if shipment["status"] == "Delivered": current = destination
+    if shipment["status"] == "Delivered": location_label = f"Delivered to {shipment['destination']}"
+    elif checkpoints and progress >= 0.3 and progress < 0.88: location_label = f"Near {checkpoints[0][0]}"
+    elif progress >= 0.88: location_label = f"Approaching {shipment['destination']}"
+    else: location_label = f"Departed {branch['city']}"
+    return {
+        "id":shipment["id"],"order_id":shipment["order_id"],"product":shipment["product"],"supplier":shipment["supplier"],"status":shipment["status"],
+        "origin_branch":{"id":branch["id"],"name":branch["name"],"city":branch["city"],"type":branch["type"],"coordinates":branch["coordinates"],"distance_to_customer_km":round(distance_km(branch["coordinates"],destination),1)},
+        "destination":{"label":shipment["destination"],"coordinates":destination},
+        "current_location":{"coordinates":current,"label":location_label},
+        "route_points":path,"progress":round(progress,4),"eta_at":eta.isoformat(),"remaining_seconds":max(0,int((eta-now).total_seconds())),
+        "last_updated":now.isoformat(),"tracking_mode":"simulated_live","is_simulated":True,
+    }
+
+def public_branches():
+    return [{k:b[k] for k in ("id","name","city","type","coordinates")} for b in BRANCHES]
+
 def visible_orders(user):
     items=ORDERS
     if user["role"]=="Customer": return [o for o in items if o["customer_email"]==user["customer_email"]]
@@ -147,6 +223,15 @@ def visible_orders(user):
 def list_shipments(search: str="",status: str="",user=Depends(current_user)):
     items=visible_shipments(user)
     return [s for s in items if (not search or search.lower() in json.dumps(s).lower()) and (not status or s["status"].lower()==status.lower())]
+
+@app.get("/api/shipments/tracking")
+def shipment_tracking(user=Depends(current_user)):
+    items=visible_shipments(user)
+    return {"tracking_mode":"simulated_live","refresh_seconds":30,"branches":public_branches(),"shipments":[shipment_tracking_record(s) for s in items]}
+
+@app.get("/api/branches")
+def branches(user=Depends(current_user)):
+    return public_branches()
 
 @app.get("/api/shipments/{shipment_id}")
 def shipment_detail(shipment_id: str,user=Depends(current_user)):

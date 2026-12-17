@@ -2,10 +2,10 @@ const root = document.querySelector('#root');
 
 const data = {
   shipments: [
-    { id: 'SHP-2048', order: 'ORD-8132', product: 'Premium copy paper', supplier: 'Northstar Paper Co.', origin: 'Portland, OR', destination: 'Seattle, WA', status: 'Delayed', eta: 'Today, 4:30 PM', updated: '18 min ago', tone: 'red' },
-    { id: 'SHP-2047', order: 'ORD-8129', product: 'Recycled letter paper', supplier: 'Evergreen Pulp', origin: 'Tacoma, WA', destination: 'Bellevue, WA', status: 'In transit', eta: 'Dec 19, 11:00 AM', updated: '42 min ago', tone: 'blue' },
-    { id: 'SHP-2046', order: 'ORD-8125', product: 'Kraft mailers', supplier: 'Cascadia Packaging', origin: 'Spokane, WA', destination: 'Seattle, WA', status: 'On time', eta: 'Dec 18, 2:00 PM', updated: '1 hr ago', tone: 'green' },
-    { id: 'SHP-2045', order: 'ORD-8118', product: 'Premium copy paper', supplier: 'Evergreen Pulp', origin: 'Tacoma, WA', destination: 'Redmond, WA', status: 'Delivered', eta: 'Dec 16, 9:22 AM', updated: 'Yesterday', tone: 'green' },
+    { id: 'SHP-2048', order: 'ORD-8132', product: 'Premium copy paper', supplier: 'Northstar Paper Co.', origin: 'Portland, OR', destination: 'Seattle, WA', status: 'Delayed', eta: 'Today, 4:30 PM', updated: '18 min ago', tone: 'red', originPoint: [45.5152, -122.6784], currentPoint: [46.856, -122.489], destinationPoint: [47.6062, -122.3321] },
+    { id: 'SHP-2047', order: 'ORD-8129', product: 'Recycled letter paper', supplier: 'Evergreen Pulp', origin: 'Tacoma, WA', destination: 'Bellevue, WA', status: 'In transit', eta: 'Dec 19, 11:00 AM', updated: '42 min ago', tone: 'blue', originPoint: [47.2529, -122.4443], currentPoint: [47.478, -122.213], destinationPoint: [47.6101, -122.2015] },
+    { id: 'SHP-2046', order: 'ORD-8125', product: 'Kraft mailers', supplier: 'Cascadia Packaging', origin: 'Spokane, WA', destination: 'Seattle, WA', status: 'On time', eta: 'Dec 18, 2:00 PM', updated: '1 hr ago', tone: 'green', originPoint: [47.6588, -117.426], currentPoint: [47.003, -120.545], destinationPoint: [47.6062, -122.3321] },
+    { id: 'SHP-2045', order: 'ORD-8118', product: 'Premium copy paper', supplier: 'Evergreen Pulp', origin: 'Tacoma, WA', destination: 'Redmond, WA', status: 'Delivered', eta: 'Dec 16, 9:22 AM', updated: 'Yesterday', tone: 'green', originPoint: [47.2529, -122.4443], currentPoint: [47.674, -122.1215], destinationPoint: [47.674, -122.1215] },
   ],
   inventory: [
     { sku: 'PPR-A4-80', name: 'Premium copy paper · A4', warehouse: 'Seattle Central', onhand: 1240, reserved: 180, threshold: 400, unit: 'reams' },
@@ -104,6 +104,7 @@ function appShell(path, content) {
 function dashboard() {
   const user = getUser() || { name: 'Jamie Rivera', role: 'Admin' };
   const first = user.name?.split(' ')[0] || 'there';
+  if (user.role === 'Customer') return customerTrackingPage(true, first);
   return `<div class="page-heading"><div><div class="eyebrow">DECEMBER 17, 2026 <span class="demo-tag">DEMO DATA</span></div><h1>Good morning, ${escapeHtml(first)} <span class="wave">✳</span></h1><p>Here's what's happening across your supply chain today.</p></div><button class="button button-dark" data-route="/app/shipments">View shipments ${icon('arrow')}</button></div>
     <div class="alert-banner"><span class="alert-symbol">!</span><div><b>One shipment needs your attention</b><span>SHP-2048 from Northstar Paper Co. is running 1 day behind schedule.</span></div><button data-route="/app/shipments/SHP-2048">Review shipment →</button><button class="banner-close" data-action="dismiss" aria-label="Dismiss">×</button></div>
     <div class="metric-grid"><article class="metric-card"><div class="metric-label">Active shipments <span class="metric-icon mint">${icon('truck')}</span></div><div class="metric-value">128 <small class="metric-change up">↑ 12%</small></div><div class="metric-foot">Across 8 active routes</div><div class="sparkline"><i style="height:28%"></i><i style="height:42%"></i><i style="height:34%"></i><i style="height:53%"></i><i style="height:47%"></i><i style="height:72%"></i><i style="height:62%"></i><i style="height:90%"></i></div></article><article class="metric-card"><div class="metric-label">On-time delivery <span class="metric-icon lavender">${icon('clock')}</span></div><div class="metric-value">94.2% <small class="metric-change up">↑ 3.1%</small></div><div class="metric-foot">Last 30 days · completed shipments</div><div class="metric-progress"><span style="width:94.2%"></span></div></article><article class="metric-card"><div class="metric-label">Low-stock items <span class="metric-icon sand">${icon('box')}</span></div><div class="metric-value">07 <small class="metric-change down">2 critical</small></div><div class="metric-foot">Below reorder threshold</div><div class="stock-mini"><span>Recycled paper</span><b>286 / 350 reams</b></div></article><article class="metric-card"><div class="metric-label">Active suppliers <span class="metric-icon blue-bg">${icon('people')}</span></div><div class="metric-value">24 <small class="metric-change neutral">↔ 0%</small></div><div class="metric-foot">3 with delivery exceptions</div><div class="supplier-mini"><span class="mini-avatar">EP</span><span class="mini-avatar">CP</span><span class="mini-avatar">NP</span><small>+21</small></div></article></div>
@@ -118,6 +119,8 @@ function shipmentTable(items, full = true) {
 }
 
 function modulePage(path) {
+  if (path === '/app/shipments' && getUser()?.role === 'Customer') return customerTrackingPage(false);
+  if (path === '/app/shipments') return shipmentTrackingPage();
   if (path === '/app/shipments') return `<div class="page-heading"><div><div class="eyebrow">MOVEMENT & VISIBILITY</div><h1>Shipments</h1><p>Monitor delivery progress, estimated arrivals, and exceptions.</p></div><button class="button button-dark" data-action="export">Export list ↓</button></div><section class="panel full-panel"><div class="panel-toolbar"><div class="filter-tabs"><button class="selected" data-filter="all">All <b>4</b></button><button data-filter="delayed">Delayed <b>1</b></button><button data-filter="in transit">In transit <b>1</b></button><button data-filter="delivered">Delivered <b>1</b></button></div><label class="table-search">${icon('search')}<input id="table-search" placeholder="Search shipments..." /></label></div>${shipmentTable(data.shipments)}</section><p class="data-note">Shipment movement is simulated demo data. No live GPS source is connected.</p>`;
   if (path.startsWith('/app/shipments/')) return shipmentDetail(path.split('/').pop());
   if (path === '/app/inventory') return `<div class="page-heading"><div><div class="eyebrow">STOCK & AVAILABILITY</div><h1>Inventory</h1><p>Available stock is on-hand quantity minus reserved quantity.</p></div><button class="button button-dark" data-action="adjust">＋ Record stock movement</button></div><div class="inventory-summary"><div class="summary-card"><small>PRODUCTS TRACKED</small><b>42 <em>SKUs</em></b></div><div class="summary-card warn-summary"><small>LOW STOCK</small><b>7 <em>below threshold</em></b></div><div class="summary-card critical-summary"><small>OUT OF STOCK</small><b>2 <em>need reorder</em></b></div><div class="summary-card"><small>INCOMING</small><b>1,480 <em>units</em></b></div></div><section class="panel full-panel"><div class="panel-heading"><div><h2>Stock by product</h2><p>Available stock = on-hand − reserved</p></div><label class="table-search">${icon('search')}<input id="table-search" placeholder="Search products or SKU..." /></label></div><div class="table-scroll"><table class="data-table inventory-table"><thead><tr><th>PRODUCT / SKU</th><th>WAREHOUSE</th><th>ON HAND</th><th>RESERVED</th><th>AVAILABLE</th><th>REORDER LEVEL</th><th>STATUS</th></tr></thead><tbody>${data.inventory.map(p => { const available = p.onhand - p.reserved; const status = available === 0 ? ['Out of stock', 'red'] : available < p.threshold ? ['Low stock', 'amber'] : ['Healthy', 'green']; return `<tr data-search="${escapeHtml(`${p.sku} ${p.name} ${p.warehouse}`.toLowerCase())}"><td><a href="/app/inventory/${p.sku}" data-route="/app/inventory/${p.sku}" class="table-id">${p.name}</a><small>${p.sku}</small></td><td>${p.warehouse}</td><td>${p.onhand.toLocaleString()} ${p.unit}</td><td>${p.reserved.toLocaleString()} ${p.unit}</td><td><b>${available.toLocaleString()} ${p.unit}</b></td><td>${p.threshold.toLocaleString()} ${p.unit}</td><td>${badge(status[0], status[1])}</td></tr>`; }).join('')}</tbody></table></div></section><p class="data-note">Stock levels are demo data. Shipment status changes do not adjust inventory; record movements explicitly.</p>`;
@@ -130,6 +133,125 @@ function modulePage(path) {
   if (path.startsWith('/app/inventory/')) return `<div class="page-heading"><div><div class="eyebrow">PRODUCT STOCK DETAIL</div><h1>${path.split('/').pop()}</h1><p>Inventory detail view · demo records</p></div><button class="button button-white" data-route="/app/inventory">← Back to inventory</button></div><section class="panel full-panel"><div class="empty-state">Product movement history is not seeded yet.</div></section>`;
   if (path.startsWith('/app/suppliers/')) return `<div class="page-heading"><div><div class="eyebrow">SUPPLIER PROFILE</div><h1>${decodeURIComponent(path.split('/').pop())}</h1><p>Supplier details and completed delivery performance.</p></div><button class="button button-white" data-route="/app/suppliers">← Back to suppliers</button></div><section class="panel full-panel"><div class="empty-state">Supplier purchase order history is not seeded yet.</div></section>`;
   return dashboard();
+}
+
+function customerTrackingPage(isDashboard = false, firstName = '') {
+  const heading = isDashboard
+    ? `<div class="page-heading"><div><div class="eyebrow">CUSTOMER DELIVERY VIEW <span class="demo-tag">DEMO TRACKING</span></div><h1>Your packages, ${escapeHtml(firstName || 'in view')}</h1><p>See each package’s current route, nearest dispatch branch, and estimated arrival.</p></div></div>`
+    : `<div class="page-heading"><div><div class="eyebrow">YOUR SHIPMENTS</div><h1>Package tracking</h1><p>Current location and estimated arrival for your deliveries.</p></div></div>`;
+  return `<div class="customer-live-page">${heading}<div class="customer-tracking-status" id="customer-tracking-status" role="status">Loading your package locations…</div><div class="customer-tracking-grid" id="customer-tracking-grid" hidden><section class="panel customer-map-panel"><div class="panel-heading"><div><h2>Live delivery map</h2><p id="customer-map-updated">Refreshing every 30 seconds</p></div><span class="live-pill"><i></i> Demo simulation</span></div><div id="customer-tracking-map" role="application" aria-label="Map showing your delivery packages and Dunder Mifflin branches"></div><div class="branch-map-legend"><span><i class="branch-dot main"></i> Main branch · Seattle</span><span><i class="branch-dot sub"></i> Sub-branches</span><span><i class="package-dot"></i> Your package</span></div></section><section class="panel customer-packages-panel"><div class="panel-heading"><div><h2>Your deliveries</h2><p id="customer-package-count">Packages assigned to your account</p></div></div><div id="customer-package-list"></div></section></div><p class="data-note">Demo package positions move along estimated routes and refresh every 30 seconds. Live GPS requires a connected carrier or tracking device. The nearest branch with enough demo stock is selected for each shipment.</p></div>`;
+}
+
+function initCustomerTracking() {
+  const mapElement = document.querySelector('#customer-tracking-map');
+  if (!mapElement) return;
+  if (window.customerTrackingTimer) window.clearInterval(window.customerTrackingTimer);
+  const token = sessionStorage.getItem('smartsupply-token');
+  const state = document.querySelector('#customer-tracking-status');
+  const grid = document.querySelector('#customer-tracking-grid');
+  let map = null;
+  let firstLoad = true;
+  const routeLayers = new Map();
+  const packageMarkers = new Map();
+  const branchMarkers = new Map();
+  const fmtDuration = seconds => {
+    if (!seconds) return 'Arriving now';
+    const totalMinutes = Math.ceil(seconds / 60);
+    const days = Math.floor(totalMinutes / 1440);
+    const hours = Math.floor((totalMinutes % 1440) / 60);
+    const minutes = totalMinutes % 60;
+    if (days) return `${days}d ${hours}h`;
+    if (hours) return `${hours}h ${minutes}m`;
+    return `${minutes} min`;
+  };
+  const toneFor = status => status === 'Delayed' || status === 'Exception' ? 'red' : status === 'Delivered' ? 'green' : 'blue';
+  const renderList = shipments => {
+    document.querySelector('#customer-package-count').textContent = `${shipments.length} package${shipments.length === 1 ? '' : 's'} assigned to your account`;
+    document.querySelector('#customer-package-list').innerHTML = shipments.length ? shipments.map(item => {
+      const tone = toneFor(item.status);
+      const eta = item.status === 'Delivered' ? 'Delivered' : item.remaining_seconds ? `Arrives in ${fmtDuration(item.remaining_seconds)}` : 'ETA update needed';
+      return `<article class="customer-package-card"><button type="button" class="customer-package-focus" data-focus-package="${escapeHtml(item.id)}"><span class="package-status-dot ${tone}"></span><span class="customer-package-main"><b>${escapeHtml(item.id)} <small>${escapeHtml(item.status)}</small></b><strong>${escapeHtml(item.product)}</strong><span class="customer-location">${escapeHtml(item.current_location.label)} · ${escapeHtml(item.destination.label)}</span><span class="customer-progress"><i style="width:${Math.round(item.progress * 100)}%"></i></span><small class="customer-package-footer">From ${escapeHtml(item.origin_branch.name)} <span>${Math.round(item.progress * 100)}% along route</span></small></span><span class="customer-eta"><b>${eta}</b><small>ETA ${new Date(item.eta_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small></span></button></article>`;
+    }).join('') : '<div class="empty-state">No shipments are assigned to your account yet.</div>';
+  };
+  const updateMap = payload => {
+    if (!window.L) throw new Error('Map tiles are unavailable. Check your internet connection and reload.');
+    const shipments = payload.shipments;
+    if (!map) {
+      map = L.map(mapElement, { scrollWheelZoom: false }).setView([47.2, -120.5], 6);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>' }).addTo(map);
+      (payload.branches || []).forEach(branch => {
+        const isMain = branch.type === 'Main branch';
+        const marker = L.marker(branch.coordinates, { icon: L.divIcon({ className: 'branch-map-marker-wrap', html: `<span class="branch-map-marker ${isMain ? 'main' : 'sub'}">${isMain ? 'M' : 'B'}</span>`, iconSize: [26, 26], iconAnchor: [13, 13] }) }).addTo(map);
+        marker.bindPopup(`<div class="shipment-popup"><b>${escapeHtml(branch.name)}</b><span>${escapeHtml(branch.type)} · ${escapeHtml(branch.city)}</span></div>`);
+        branchMarkers.set(branch.id, marker);
+      });
+    }
+    const bounds = [];
+    shipments.forEach(item => {
+      const color = item.status === 'Delayed' || item.status === 'Exception' ? '#c65e55' : item.status === 'Delivered' ? '#5f8966' : '#6289a8';
+      let route = routeLayers.get(item.id);
+      if (!route) {
+        route = L.polyline(item.route_points, { color, weight: 4, opacity: .75 }).addTo(map);
+        routeLayers.set(item.id, route);
+      } else route.setLatLngs(item.route_points);
+      const html = `<div class="shipment-popup"><b>${escapeHtml(item.id)}</b><span>${escapeHtml(item.current_location.label)}</span><span>Dispatch: ${escapeHtml(item.origin_branch.name)}</span><span>${item.status === 'Delivered' ? 'Delivered' : `Arrives in ${fmtDuration(item.remaining_seconds)}`}</span></div>`;
+      let marker = packageMarkers.get(item.id);
+      if (!marker) {
+        marker = L.marker(item.current_location.coordinates, { icon: L.divIcon({ className: 'shipment-map-marker-wrap', html: `<span class="shipment-map-marker ${toneFor(item.status)}"><i></i>${item.id.replace('SHP-', '')}</span>`, iconSize: [78, 28], iconAnchor: [14, 14] }) });
+        marker.bindPopup(html).addTo(map);
+        packageMarkers.set(item.id, marker);
+      } else {
+        marker.setLatLng(item.current_location.coordinates);
+        marker.setPopupContent(html);
+      }
+      bounds.push(item.origin_branch.coordinates, item.destination.coordinates, item.current_location.coordinates);
+    });
+    if (firstLoad) {
+      const branchBounds = [...branchMarkers.values()].map(marker => marker.getLatLng());
+      map.fitBounds([...bounds, ...branchBounds], { padding: [28, 28] });
+      firstLoad = false;
+    }
+    window.setTimeout(() => map.invalidateSize(), 0);
+    document.querySelector('#customer-map-updated').textContent = `Last updated ${new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})} · refreshes every 30 seconds`;
+    renderList(shipments);
+  };
+  const refresh = async () => {
+    try {
+      const response = await fetch('http://127.0.0.1:8000/api/shipments/tracking', { headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.detail || 'Could not load your package tracking.');
+      state.hidden = true;
+      grid.hidden = false;
+      updateMap(result);
+    } catch (error) {
+      grid.hidden = true;
+      state.hidden = false;
+      state.innerHTML = `<b>We couldn’t load your package tracking.</b><span>${escapeHtml(error.message)} <button type="button" id="retry-customer-tracking">Try again</button></span>`;
+      document.querySelector('#retry-customer-tracking')?.addEventListener('click', refresh, { once: true });
+    }
+  };
+  refresh();
+  window.customerTrackingTimer = window.setInterval(refresh, 30000);
+  document.querySelector('#customer-package-list').addEventListener('click', event => {
+    const button = event.target.closest('[data-focus-package]');
+    if (!button || !map) return;
+    const marker = packageMarkers.get(button.dataset.focusPackage);
+    if (marker) { map.flyTo(marker.getLatLng(), Math.max(map.getZoom(), 8)); marker.openPopup(); }
+  });
+}
+
+function shipmentTrackingPage() {
+  const counts = {
+    all: data.shipments.length,
+    active: data.shipments.filter(s => s.status !== 'Delivered').length,
+    delayed: data.shipments.filter(s => s.status === 'Delayed').length,
+    delivered: data.shipments.filter(s => s.status === 'Delivered').length,
+  };
+  return `<div class="page-heading"><div><div class="eyebrow">MOVEMENT & VISIBILITY</div><h1>Shipment tracking</h1><p>See every shipment on its route, check status, and open its details.</p></div><button class="button button-dark" data-action="export">Export list ↓</button></div>
+    <section class="panel shipment-map-panel"><div class="shipment-map-toolbar"><div class="filter-tabs map-filters" role="group" aria-label="Filter shipments"><button class="selected" data-map-filter="all">All <b>${counts.all}</b></button><button data-map-filter="active">Active <b>${counts.active}</b></button><button data-map-filter="delayed">Delayed <b>${counts.delayed}</b></button><button data-map-filter="delivered">Delivered <b>${counts.delivered}</b></button></div><label class="table-search">${icon('search')}<input id="map-search" type="search" placeholder="Find a shipment..." /></label></div>
+    <div class="shipment-map-layout"><div class="map-frame"><div id="shipment-map" role="application" aria-label="Map of shipment routes"></div><span class="map-data-stamp">DEMO POSITIONS · ${counts.all} SHIPMENTS</span></div><aside class="map-shipment-list" aria-label="Shipments on map"><div class="map-list-heading"><b>Shipments</b><span id="map-result-count">${counts.all} shown</span></div><div id="map-shipment-items">${data.shipments.map(s => `<article class="map-shipment-item" data-map-item="${s.id}" data-search="${escapeHtml(`${s.id} ${s.order} ${s.product} ${s.supplier} ${s.origin} ${s.destination}`.toLowerCase())}"><button class="map-shipment-focus" type="button" data-focus-shipment="${s.id}"><span class="map-shipment-dot ${s.tone}"></span><span class="map-shipment-copy"><b>${s.id}</b><small>${s.origin} <i>→</i> ${s.destination}</small><small>${s.supplier}</small></span><span class="map-shipment-meta">${badge(s.status, s.tone)}<small>ETA ${s.eta}</small></span></button><a href="/app/shipments/${s.id}" data-route="/app/shipments/${s.id}">Shipment details ${icon('arrow')}</a></article>`).join('')}</div><div id="map-empty" class="empty-state" hidden>No shipments match this filter.</div></aside></div>
+    <div class="map-legend"><span><i class="red-dot"></i> Delayed</span><span><i class="blue-dot"></i> In transit</span><span><i class="green-dot"></i> On time / delivered</span><span class="map-legend-note">Lines connect origin, estimated current position, and destination.</span></div></section>
+    <p class="data-note">Positions and routes are illustrative demo data, not live GPS or carrier tracking. OpenStreetMap provides the basemap.</p>`;
 }
 
 function shipmentDetail(id) {
@@ -173,6 +295,70 @@ function bindEvents() {
   document.querySelector('[data-action="adjust"]')?.addEventListener('click', () => showToast('Stock movement entry is available in this demo soon. Current stock has not changed.'));
   document.querySelector('[data-action="new-order"]')?.addEventListener('click', () => showToast('Order creation is not configured in this demo.'));
   document.querySelector('[data-action="mark-read"]')?.addEventListener('click', () => { document.querySelectorAll('.unread-dot').forEach(dot => dot.remove()); showToast('Notifications marked as read for this view.'); });
+  initShipmentMap();
+  initCustomerTracking();
+}
+
+function initShipmentMap() {
+  const mapElement = document.querySelector('#shipment-map');
+  if (!mapElement) return;
+  if (!window.L) {
+    mapElement.innerHTML = '<div class="map-unavailable">Map library unavailable. Check your internet connection and reload.</div>';
+    return;
+  }
+  const map = L.map(mapElement, { scrollWheelZoom: false }).setView([47.2, -120.5], 6);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
+  }).addTo(map);
+  const routeLayers = new Map();
+  const markers = new Map();
+  const bounds = [];
+  data.shipments.forEach(shipment => {
+    const color = shipment.tone === 'red' ? '#c65e55' : shipment.tone === 'blue' ? '#6289a8' : '#5f8966';
+    const route = L.polyline([shipment.originPoint, shipment.currentPoint, shipment.destinationPoint], {
+      color, weight: 4, opacity: shipment.status === 'Delivered' ? 0.58 : 0.82,
+      dashArray: shipment.status === 'Delivered' ? '7 7' : null,
+    }).addTo(map);
+    const origin = L.circleMarker(shipment.originPoint, { radius: 4, color: '#536b58', weight: 2, fillColor: '#fff', fillOpacity: 1 }).addTo(map);
+    const destination = L.circleMarker(shipment.destinationPoint, { radius: 5, color, weight: 2, fillColor: '#fff', fillOpacity: 1 }).addTo(map);
+    const marker = L.marker(shipment.currentPoint, {
+      icon: L.divIcon({ className: 'shipment-map-marker-wrap', html: `<span class="shipment-map-marker ${shipment.tone}"><i></i>${shipment.id.replace('SHP-', '')}</span>`, iconSize: [78, 28], iconAnchor: [14, 14] }),
+      zIndexOffset: shipment.status === 'Delayed' ? 1000 : 0,
+    }).addTo(map);
+    marker.bindPopup(`<div class="shipment-popup"><b>${shipment.id}</b><span>${shipment.origin} → ${shipment.destination}</span><span>${shipment.supplier}</span><span>${shipment.status} · ETA ${shipment.eta}</span><a href="/app/shipments/${shipment.id}" data-route="/app/shipments/${shipment.id}">View shipment details →</a></div>`);
+    routeLayers.set(shipment.id, [route, origin, destination]);
+    markers.set(shipment.id, marker);
+    bounds.push(shipment.originPoint, shipment.destinationPoint, shipment.currentPoint);
+  });
+  map.fitBounds(bounds, { padding: [28, 28] });
+  window.setTimeout(() => map.invalidateSize(), 0);
+
+  let filter = 'all';
+  let query = '';
+  const refresh = () => {
+    let count = 0;
+    data.shipments.forEach(shipment => {
+      const card = document.querySelector(`[data-map-item="${shipment.id}"]`);
+      const matchesFilter = filter === 'all' || (filter === 'active' && shipment.status !== 'Delivered') || (filter === 'delayed' && shipment.status === 'Delayed') || (filter === 'delivered' && shipment.status === 'Delivered');
+      const visible = matchesFilter && (!query || card.dataset.search.includes(query));
+      card.hidden = !visible;
+      [...routeLayers.get(shipment.id), markers.get(shipment.id)].forEach(layer => visible ? layer.addTo(map) : map.removeLayer(layer));
+      if (visible) count++;
+    });
+    document.querySelector('#map-result-count').textContent = `${count} shown`;
+    document.querySelector('#map-empty').hidden = count !== 0;
+  };
+  document.querySelectorAll('[data-map-filter]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-map-filter]').forEach(item => item.classList.toggle('selected', item === button));
+    filter = button.dataset.mapFilter;
+    refresh();
+  }));
+  document.querySelector('#map-search').addEventListener('input', event => { query = event.target.value.trim().toLowerCase(); refresh(); });
+  document.querySelectorAll('[data-focus-shipment]').forEach(button => button.addEventListener('click', () => {
+    const marker = markers.get(button.dataset.focusShipment);
+    if (marker) { map.flyTo(marker.getLatLng(), Math.max(map.getZoom(), 8)); marker.openPopup(); }
+  }));
 }
 
 async function handleAuth(event) {

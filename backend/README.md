@@ -33,8 +33,10 @@ The API issues a signed bearer token from `POST /api/auth/signin`. Send it as `A
 - `/api/auth/*`: sign-up, sign-in, current user
 - `/api/dashboard`: role-scoped overview
 - `/api/shipments`: search, status filtering, details, authorized status updates
+- `/api/shipments/tracking`: role-scoped current position, remaining ETA, route, and nearest eligible fulfillment branch (refresh every 30 seconds)
+- `/api/branches`: public branch locations for the tracking map; inventory quantities are not exposed
 - `/api/inventory`: role-restricted stock and explicit stock movements
 - `/api/suppliers` and `/api/suppliers/performance`: supplier summaries
 - `/api/orders`, `/api/distribution`, `/api/ai/insights`, `/api/notifications`
 
-Seeded shipment events, dates, and routes are illustrative demo data. No live carrier, GPS, traffic, or AI provider is connected. The existing browser UI still uses its own in-file demo state; connect it to this API using the documented endpoints to make it API-backed.
+Seeded shipment events, dates, branch inventory, and routes are illustrative demo data. Tracking positions advance from dispatch and ETA timestamps; no live carrier, GPS, traffic, or AI provider is connected. The customer dashboard uses the authenticated, customer-scoped tracking endpoint. Branch assignment chooses the nearest seeded branch that has enough demo stock for the shipment. Customer delivery points use city-level coordinates until an address/geocoding source is configured.
