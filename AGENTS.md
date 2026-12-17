@@ -622,3 +622,64 @@ MOST IMPORTANT:
 The NEXUS frontend must make judges understand that this is not simply an inventory management system.
 
 It is an intelligent supply chain decision platform that connects shipment visibility, inventory, supplier reliability, demand forecasting, delay detection and business recovery into one interactive experience.
+
+# AGENTS.md: Branch Wars, Checkpoint 2 Frontend
+
+## Goal
+Build the frontend for Checkpoint 2 of Branch Wars: Code Edition (EXCEPTIONS 2026). It **extends the Checkpoint 1 project**. Do not start afresh or rebuild what already works.
+
+## Team path
+`PATH = <set to 1, 2, 3 or 4>`
+
+If this is not set, work it out from the Checkpoint 1 code and confirm with the team before writing anything. Build only that path.
+
+## Before writing code
+1. Read the repository: framework, styling, routes, API endpoints, data models, auth and run commands.
+2. Reuse the existing stack and components. If there is no frontend yet, use React, Vite and TypeScript with plain CSS modules.
+3. List which endpoints exist and which Checkpoint 2 needs. Share a short plan with the team, then build.
+
+## Screens for your path
+
+### Path 1: The Phishing Incident
+Requirement: detect suspicious emails and impersonation attempts.
+- **Inbox scan:** paste or upload an email (sender, reply-to, subject, body, links).
+- **Result:** verdict (Safe, Suspicious or Impersonation), risk score, and the reasons, with the suspicious parts highlighted.
+- **History:** past scans, filterable by verdict.
+
+### Path 2: The Smart Office
+Requirement: automate office monitoring and resource management.
+- **Monitoring dashboard:** current readings and status per room or device, refreshed automatically.
+- **Resources:** what is available, in use or faulty.
+- **Automation and alerts:** active rules, what they triggered and when, with a manual override.
+
+### Path 3: The AI Colleague
+Requirement: a conversational virtual employee.
+- **Chat:** message thread, input box, typing indicator, retry on failure.
+- **Colleague profile:** name, role and what it can help with.
+- **Conversation history:** reopen earlier chats and keep context within a chat.
+
+### Path 4: The Inventory Predictor
+Requirement: predict inventory shortages and recommend restocking.
+- **Inventory table:** item, stock level, usage rate, reorder point.
+- **Forecast:** per-item chart with the predicted shortage date.
+- **Restock list:** recommended quantity, urgency and reason, with an action to mark as ordered.
+
+## Rules for every screen
+- Checkpoint 1 features stay reachable from the same navigation and keep working.
+- Handle loading, empty, error and success states.
+- Get predictions, verdicts and replies from the backend. Never hard-code results to look like a working model.
+- If an endpoint is missing, say so, put mock data in one clearly named file, show a "Sample data" label, and replace it before the demo.
+- Keep the API base URL in an environment variable. Commit no secrets.
+- Make it readable on a projector and usable on a laptop screen: clear contrast, large text, keyboard accessible.
+
+## Git
+- Commit after each working step with a message saying what changed and why. The team must explain this history to the judges.
+- Push to GitHub regularly. Do not squash or rewrite history.
+- Work only within the event's allotted schedule.
+
+## Done when
+- [ ] The path's requirement works through the UI.
+- [ ] Checkpoint 1 and Checkpoint 2 run together, end to end.
+- [ ] The README has setup and run commands.
+- [ ] Work is committed and pushed.
+- [ ] A demo script exists: what Checkpoint 1 did, what Checkpoint 2 adds, then a live run.
