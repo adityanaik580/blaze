@@ -1,4 +1,6 @@
 const root = document.querySelector('#root');
+import { predictorItems } from './sample-data.js';
+import { loadInventoryForecast } from './api.js';
 
 const data = {
   shipments: [
@@ -29,7 +31,7 @@ const data = {
 const routeLabels = {
   '/app': 'Overview', '/app/shipments': 'Shipments', '/app/inventory': 'Inventory',
   '/app/suppliers': 'Suppliers', '/app/orders': 'Orders', '/app/distribution': 'Distribution',
-  '/app/analytics': 'Analytics', '/app/ai-insights': 'AI insights', '/app/notifications': 'Notifications', '/app/profile': 'My profile',
+  '/app/analytics': 'Analytics', '/app/ai-insights': 'AI insights', '/app/inventory-predictor': 'Inventory predictor', '/app/notifications': 'Notifications', '/app/profile': 'My profile',
 };
 
 const icons = {
@@ -90,7 +92,7 @@ function authPage(mode) {
 }
 
 const navGroups = [
-  { title: 'WORKSPACE', links: [['/app', 'grid', 'Overview'], ['/app/shipments', 'truck', 'Shipments'], ['/app/inventory', 'box', 'Inventory'], ['/app/suppliers', 'people', 'Suppliers'], ['/app/orders', 'receipt', 'Orders'], ['/app/distribution', 'chart', 'Distribution']] },
+  { title: 'WORKSPACE', links: [['/app', 'grid', 'Overview'], ['/app/shipments', 'truck', 'Shipments'], ['/app/inventory', 'box', 'Inventory'], ['/app/inventory-predictor', 'chart', 'Inventory predictor'], ['/app/suppliers', 'people', 'Suppliers'], ['/app/orders', 'receipt', 'Orders'], ['/app/distribution', 'chart', 'Distribution']] },
   { title: 'INTELLIGENCE', links: [['/app/analytics', 'chart', 'Analytics'], ['/app/ai-insights', 'sparkle', 'AI insights']] },
 ];
 
@@ -117,7 +119,81 @@ function shipmentTable(items, full = true) {
   return `<div class="table-scroll"><table class="data-table"><thead><tr><th>SHIPMENT</th><th>ROUTE</th><th>SUPPLIER</th><th>STATUS</th><th>ETA</th><th></th></tr></thead><tbody>${items.map(s => `<tr data-search="${escapeHtml(`${s.id} ${s.order} ${s.product} ${s.supplier} ${s.origin} ${s.destination}`.toLowerCase())}"><td><a class="table-id" href="/app/shipments/${s.id}" data-route="/app/shipments/${s.id}">${s.id}</a><small>${s.order} · ${s.product}</small></td><td>${s.origin}<small>to ${s.destination}</small></td><td>${s.supplier}</td><td>${badge(s.status, s.tone)}</td><td>${s.eta}</td><td><a class="row-arrow" href="/app/shipments/${s.id}" data-route="/app/shipments/${s.id}" aria-label="Open ${s.id}">→</a></td></tr>`).join('')}</tbody></table>${items.length === 0 ? '<div class="empty-state">No shipments match your search.</div>' : ''}</div>`;
 }
 
+let predictorSelection = predictorItems[0].sku;
+let predictorForecast = null;
+let predictorForecastError = '';
+let predictorLoading = false;
+let predictorHorizon = 14;
+const orderedRestocks = new Set(JSON.parse(localStorage.getItem('smartsupply-ordered-restocks') || '[]'));
+
+function predictorDays(item) { return item.usage > 0 ? Math.ceil(item.stock / item.usage) : null; }
+function predictorShortage(item) {
+  const days = predictorDays(item);
+  if (days === null) return 'Usage unavailable';
+  if (days === 0) return 'Now';
+  const date = new Date(); date.setDate(date.getDate() + days);
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+function predictorOrderQty(item) { return Math.max(0, Math.ceil(item.reorderPoint + item.usage * item.leadDays - item.stock)); }
+function predictorChart(item, horizon, forecast) {
+  const history = forecast?.daily_usage || item.history;
+  const projected = forecast?.projected_usage || Array.from({ length: horizon }, (_, i) => Math.max(0, Math.round(item.usage * (0.94 + i * 0.008))));
+  const values = [...history, ...projected];
+  const max = Math.max(...values, 1); const points = values.map((value, index) => `${24 + index * (552 / Math.max(values.length - 1, 1))},${148 - value / max * 112}`);
+  const split = history.length - 1; const histPoints = points.slice(0, history.length).join(' '); const forecastPoints = points.slice(Math.max(split, 0)).join(' ');
+  const bars = history.map((value, index) => { const x = 24 + index * (552 / Math.max(values.length - 1, 1)); const height = value / max * 112; return `<rect x="${x - 3}" y="${148 - height}" width="6" height="${height}" rx="2" fill="#d9e7df"/>`; }).join('');
+  return `<div class="predictor-chart-wrap"><div class="predictor-chart-legend"><span><i class="legend-actual"></i>Recent daily usage</span><span><i class="legend-forecast"></i>Projected usage · ${horizon} days</span></div><svg class="predictor-chart" viewBox="0 0 600 190" role="img" aria-label="Recent and projected daily inventory usage"><line x1="24" y1="148" x2="576" y2="148"/><line x1="24" y1="92" x2="576" y2="92"/><line x1="24" y1="36" x2="576" y2="36"/>${bars}<polyline points="${histPoints}" fill="none" stroke="#50745d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><polyline points="${forecastPoints}" fill="none" stroke="#7199b3" stroke-width="3" stroke-dasharray="7 6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${points[split]?.split(',')[0] || 24}" cy="${points[split]?.split(',')[1] || 148}" r="4" fill="#7199b3"/></svg><div class="predictor-axis"><span>7 days ago</span><span>Today</span><span>Day ${horizon}</span></div></div>`;
+}
+function inventoryPredictorPage() {
+  const selected = predictorItems.find(item => item.sku === predictorSelection) || predictorItems[0];
+  const forecast = predictorForecast?.sku === selected.sku ? predictorForecast.data : null;
+  const modeLabel = inventoryForecastMode() ? 'LIVE API' : 'SAMPLE DATA';
+  const restockItems = predictorItems.filter(item => item.stock <= item.reorderPoint);
+  const riskCount = restockItems.length;
+  const rows = predictorItems.map(item => {
+    const days = predictorDays(item); const urgency = item.stock === 0 ? 'Critical' : item.stock <= item.reorderPoint ? 'Reorder' : 'Healthy';
+    return `<tr data-predictor-search="${escapeHtml(`${item.sku} ${item.name} ${item.warehouse}`.toLowerCase())}" class="${item.sku === selected.sku ? 'is-selected' : ''}"><td><button class="predictor-item-link" data-select-sku="${item.sku}">${escapeHtml(item.name)}<small>${item.sku}</small></button></td><td>${item.stock.toLocaleString()} <span>${item.unit}</span></td><td>${item.usage} <span>${item.unit}/day</span></td><td>${item.reorderPoint.toLocaleString()} <span>${item.unit}</span></td><td>${days === null ? '—' : days === 0 ? '<b class="text-red">Now</b>' : `${days} days`}</td><td>${badge(urgency, urgency === 'Healthy' ? 'green' : urgency === 'Critical' ? 'red' : 'amber')}</td></tr>`;
+  }).join('');
+  const restockRows = restockItems.map(item => {
+    const ordered = orderedRestocks.has(item.sku); const quantity = predictorOrderQty(item);
+    return `<article class="restock-row"><span class="restock-mark ${item.stock === 0 ? 'urgent' : ''}">${item.stock === 0 ? '!' : '↗'}</span><div class="restock-copy"><b>${escapeHtml(item.name)}</b><small>${item.sku} · ${escapeHtml(item.warehouse)}</small><p>${escapeHtml(item.reason)}</p></div><div class="restock-qty"><b>${quantity.toLocaleString()}</b><small>${item.unit}</small></div><button class="button ${ordered ? 'button-ordered' : 'button-white'}" data-restock-sku="${item.sku}" ${ordered ? 'disabled' : ''}>${ordered ? 'Ordered' : 'Mark ordered'}</button></article>`;
+  }).join('');
+  const stockAtRiskDays = predictorDays(selected);
+  const shortage = forecast?.predicted_shortage_date || predictorShortage(selected);
+  const explanation = forecast?.explanation || selected.reason;
+  const sourceNote = inventoryForecastMode() ? 'Forecast data is requested from the configured backend service.' : 'Sample data · shortage dates and restock quantities are illustrative estimates derived from seeded usage rates. Replace with backend forecasts before the demo.';
+  return `<div class="page-heading predictor-heading"><div><div class="eyebrow">CHECKPOINT 2 · INVENTORY PREDICTOR <span class="demo-tag ${inventoryForecastMode() ? 'live-tag' : ''}">${modeLabel}</span></div><h1>Predict shortages before they happen.</h1><p>Connect stock levels with usage and supplier lead times to prioritize the next restock.</p></div><a class="button button-white" href="/app/inventory" data-route="/app/inventory">View inventory →</a></div>
+    <div class="predictor-banner"><span class="predictor-banner-icon">↗</span><div><b>${inventoryForecastMode() ? 'Forecast service connected' : 'Predictor is running in sample mode'}</b><p>${escapeHtml(sourceNote)}</p></div><span class="sample-pill">${modeLabel}</span></div>
+    <div class="predictor-kpis"><article><small>ITEMS TRACKED</small><b>${predictorItems.length}</b><span>Across 2 warehouses</span></article><article class="risk-kpi"><small>BELOW REORDER POINT</small><b>${riskCount.toString().padStart(2, '0')}</b><span>Needs replenishment review</span></article><article><small>NEXT PROJECTED STOCKOUT</small><b>${predictorShortage(predictorItems.filter(i => predictorDays(i) !== null).sort((a,b) => predictorDays(a)-predictorDays(b))[0])}</b><span>${escapeHtml(predictorItems.filter(i => predictorDays(i) !== null).sort((a,b) => predictorDays(a)-predictorDays(b))[0].name)}</span></article><article><small>RESTOCKS TO REVIEW</small><b>${restockItems.filter(item => !orderedRestocks.has(item.sku)).length}</b><span>Mark actions as ordered below</span></article></div>
+    <div class="predictor-main-grid"><section class="panel predictor-inventory"><div class="panel-heading"><div><h2>Inventory outlook</h2><p>Stock, usage velocity and estimated time to depletion</p></div><label class="table-search">${icon('search')}<input id="predictor-search" placeholder="Search inventory..." aria-label="Search inventory" /></label></div><div class="table-scroll"><table class="data-table predictor-table"><thead><tr><th>ITEM</th><th>STOCK LEVEL</th><th>USAGE RATE</th><th>REORDER POINT</th><th>SHORTAGE ETA</th><th>STATUS</th></tr></thead><tbody>${rows}</tbody></table></div><div class="data-note predictor-table-note">Shortage ETA is an estimate from available stock ÷ average daily usage. ${inventoryForecastMode() ? 'See the selected item for backend forecast details.' : 'Sample data.'}</div></section>
+    <section class="panel forecast-panel"><div class="forecast-head"><div><small>ITEM FORECAST</small><h2>${escapeHtml(selected.name)}</h2><p>${selected.sku} · ${escapeHtml(selected.warehouse)}</p></div><select id="forecast-horizon" aria-label="Forecast horizon"><option value="7" ${predictorHorizon === 7 ? 'selected' : ''}>7 days</option><option value="14" ${predictorHorizon === 14 ? 'selected' : ''}>14 days</option><option value="30" ${predictorHorizon === 30 ? 'selected' : ''}>30 days</option></select></div>${predictorLoading ? '<div class="predictor-loading" role="status">Loading forecast…</div>' : predictorForecastError ? `<div class="predictor-error" role="alert">${escapeHtml(predictorForecastError)}<button class="button button-white" data-action="retry-forecast">Retry</button></div>` : predictorChart(selected, predictorHorizon, forecast)}<div class="forecast-insight"><div><small>PROJECTED SHORTAGE</small><b>${escapeHtml(shortage)}</b><span>${stockAtRiskDays === 0 ? 'Stock is already depleted' : stockAtRiskDays === null ? 'Usage data unavailable' : `At current usage · ${stockAtRiskDays} days of stock`}</span></div><div><small>RECOMMENDED RESTOCK</small><b>${forecast?.recommended_reorder_quantity != null ? Number(forecast.recommended_reorder_quantity).toLocaleString() : predictorOrderQty(selected).toLocaleString()} <em>${selected.unit}</em></b><span>Reorder point plus estimated lead-time usage</span></div></div><div class="forecast-explanation"><b>Why this item is flagged</b><p>${escapeHtml(forecast?.explanation || explanation)}</p></div><div class="forecast-footnote">${inventoryForecastMode() ? 'Backend response' : 'Sample forecast · demo rules'}</div></section></div>
+    <section class="panel restock-panel"><div class="panel-heading"><div><h2>Restock recommendations</h2><p>Prioritize replenishment based on stock position and estimated lead time</p></div><span class="count-pill">${restockItems.length} items</span></div>${restockRows || '<div class="empty-state">No inventory items are below their reorder points.</div>'}</section>
+    <p class="data-note">${escapeHtml(sourceNote)}</p>`;
+}
+
+function bindPredictorEvents() {
+  document.querySelectorAll('[data-select-sku]').forEach(button => button.addEventListener('click', async () => { predictorSelection = button.dataset.selectSku; const request = refreshPredictorForecast(); render(); await request; render(); }));
+  document.querySelector('#predictor-search')?.addEventListener('input', event => { const query = event.target.value.toLowerCase(); document.querySelectorAll('[data-predictor-search]').forEach(row => { row.hidden = !row.dataset.predictorSearch.includes(query); }); });
+  document.querySelector('#forecast-horizon')?.addEventListener('change', event => { predictorHorizon = Number(event.target.value); render(); });
+  document.querySelectorAll('[data-restock-sku]').forEach(button => button.addEventListener('click', () => { orderedRestocks.add(button.dataset.restockSku); localStorage.setItem('smartsupply-ordered-restocks', JSON.stringify([...orderedRestocks])); render(); showToast('Restock marked as ordered for this browser.'); }));
+  document.querySelector('[data-action="retry-forecast"]')?.addEventListener('click', async () => { const request = refreshPredictorForecast(); render(); await request; render(); });
+  if (inventoryForecastMode() && document.querySelector('.forecast-panel') && predictorForecast?.sku !== predictorSelection && !predictorLoading && !predictorForecastError) {
+    const request = refreshPredictorForecast();
+    render();
+    request.then(() => { if (location.pathname === '/app/inventory-predictor') render(); });
+  }
+}
+async function refreshPredictorForecast() {
+  if (!inventoryForecastMode()) return;
+  predictorLoading = true; predictorForecastError = '';
+  const sku = predictorSelection;
+  try { predictorForecast = { sku, data: await loadInventoryForecast(sku) }; }
+  catch (error) { predictorForecastError = error.message || 'Unable to load this forecast.'; }
+  finally { predictorLoading = false; }
+}
+
 function modulePage(path) {
+  if (path === '/app/inventory-predictor') return inventoryPredictorPage();
   if (path === '/app/shipments') return `<div class="page-heading"><div><div class="eyebrow">MOVEMENT & VISIBILITY</div><h1>Shipments</h1><p>Monitor delivery progress, estimated arrivals, and exceptions.</p></div><button class="button button-dark" data-action="export">Export list ↓</button></div><section class="panel full-panel"><div class="panel-toolbar"><div class="filter-tabs"><button class="selected" data-filter="all">All <b>4</b></button><button data-filter="delayed">Delayed <b>1</b></button><button data-filter="in transit">In transit <b>1</b></button><button data-filter="delivered">Delivered <b>1</b></button></div><label class="table-search">${icon('search')}<input id="table-search" placeholder="Search shipments..." /></label></div>${shipmentTable(data.shipments)}</section><p class="data-note">Shipment movement is simulated demo data. No live GPS source is connected.</p>`;
   if (path.startsWith('/app/shipments/')) return shipmentDetail(path.split('/').pop());
   if (path === '/app/inventory') return `<div class="page-heading"><div><div class="eyebrow">STOCK & AVAILABILITY</div><h1>Inventory</h1><p>Available stock is on-hand quantity minus reserved quantity.</p></div><button class="button button-dark" data-action="adjust">＋ Record stock movement</button></div><div class="inventory-summary"><div class="summary-card"><small>PRODUCTS TRACKED</small><b>42 <em>SKUs</em></b></div><div class="summary-card warn-summary"><small>LOW STOCK</small><b>7 <em>below threshold</em></b></div><div class="summary-card critical-summary"><small>OUT OF STOCK</small><b>2 <em>need reorder</em></b></div><div class="summary-card"><small>INCOMING</small><b>1,480 <em>units</em></b></div></div><section class="panel full-panel"><div class="panel-heading"><div><h2>Stock by product</h2><p>Available stock = on-hand − reserved</p></div><label class="table-search">${icon('search')}<input id="table-search" placeholder="Search products or SKU..." /></label></div><div class="table-scroll"><table class="data-table inventory-table"><thead><tr><th>PRODUCT / SKU</th><th>WAREHOUSE</th><th>ON HAND</th><th>RESERVED</th><th>AVAILABLE</th><th>REORDER LEVEL</th><th>STATUS</th></tr></thead><tbody>${data.inventory.map(p => { const available = p.onhand - p.reserved; const status = available === 0 ? ['Out of stock', 'red'] : available < p.threshold ? ['Low stock', 'amber'] : ['Healthy', 'green']; return `<tr data-search="${escapeHtml(`${p.sku} ${p.name} ${p.warehouse}`.toLowerCase())}"><td><a href="/app/inventory/${p.sku}" data-route="/app/inventory/${p.sku}" class="table-id">${p.name}</a><small>${p.sku}</small></td><td>${p.warehouse}</td><td>${p.onhand.toLocaleString()} ${p.unit}</td><td>${p.reserved.toLocaleString()} ${p.unit}</td><td><b>${available.toLocaleString()} ${p.unit}</b></td><td>${p.threshold.toLocaleString()} ${p.unit}</td><td>${badge(status[0], status[1])}</td></tr>`; }).join('')}</tbody></table></div></section><p class="data-note">Stock levels are demo data. Shipment status changes do not adjust inventory; record movements explicitly.</p>`;
@@ -173,6 +249,7 @@ function bindEvents() {
   document.querySelector('[data-action="adjust"]')?.addEventListener('click', () => showToast('Stock movement entry is available in this demo soon. Current stock has not changed.'));
   document.querySelector('[data-action="new-order"]')?.addEventListener('click', () => showToast('Order creation is not configured in this demo.'));
   document.querySelector('[data-action="mark-read"]')?.addEventListener('click', () => { document.querySelectorAll('.unread-dot').forEach(dot => dot.remove()); showToast('Notifications marked as read for this view.'); });
+  bindPredictorEvents();
 }
 
 function handleAuth(event) {
