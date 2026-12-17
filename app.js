@@ -87,7 +87,7 @@ function authPage(mode) {
   return `<main class="auth-shell"><a class="brand auth-brand" href="/" data-route="/"><span class="brand-mark"><span></span><span></span><span></span></span><span>smart<span class="brand-strong">supply</span><small>AI</small></span></a><div class="auth-card"><div class="auth-top"><div class="eyebrow">${signup ? 'YOUR SUPPLY CHAIN, IN SYNC' : 'WELCOME BACK'}</div><h1>${signup ? 'Create your workspace' : 'Sign in to SmartSupply'}</h1><p>${signup ? 'Get a clearer view of the work that keeps everything moving.' : 'Your operations are right where you left them.'}</p></div>
       <form id="auth-form" novalidate>${signup ? `<label>Full name<input name="name" autocomplete="name" placeholder="e.g. Jamie Rivera" required /></label>` : ''}<label>Work email<input name="email" type="email" autocomplete="email" placeholder="you@company.com" required /></label><label>Password<div class="password-wrap"><input name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="${signup ? 'At least 8 characters' : 'Enter your password'}" required /><button type="button" class="show-password" aria-label="Show password">Show</button></div></label>${signup ? `<label>Confirm password<input name="confirmPassword" type="password" autocomplete="new-password" placeholder="Re-enter your password" required /><small class="field-hint">Use at least 8 characters.</small></label><label>Role<select name="role"><option>Customer</option><option>Inventory Manager</option><option>Logistics Manager</option><option>Supplier</option></select><small class="field-hint">Demo role selection; admin access is not available for self sign-up.</small></label>` : `<div class="form-meta"><label class="checkbox-label"><input type="checkbox" name="remember" /> Remember me</label><a href="/forgot-password" data-route="/forgot-password">Forgot password?</a></div>`}<div class="form-error" id="form-error" role="alert"></div><button class="button button-dark auth-submit" type="submit">${signup ? 'Create account' : 'Sign in'} <span>→</span></button></form>
       <div class="auth-switch">${signup ? 'Already have an account?' : 'New to SmartSupply?'} <a href="/${signup ? 'signin' : 'signup'}" data-route="/${signup ? 'signin' : 'signup'}">${signup ? 'Sign in' : 'Create an account'}</a></div>
-      <div class="demo-box"><span class="demo-label">DEMO ACCESS</span><div><b>Admin</b><span>admin@smartsupply.demo</span><code>demo1234</code></div><div><b>Logistics</b><span>logistics@smartsupply.demo</span><code>demo1234</code></div><div><b>Inventory</b><span>inventory@smartsupply.demo</span><code>demo1234</code></div><p>Demo mode uses local browser session state and is not production authentication.</p></div>
+      <div class="demo-box"><span class="demo-label">DEMO ACCESS</span><div><b>Admin</b><span>admin@smartsupply.demo</span><code>demo1234</code></div><div><b>Logistics</b><span>logistics@smartsupply.demo</span><code>demo1234</code></div><div><b>Inventory</b><span>inventory@smartsupply.demo</span><code>demo1234</code></div><p>Demo accounts authenticate through the FastAPI backend. Demo mode is not production authentication.</p></div>
     </div><a class="auth-back" href="/" data-route="/">← Back to home</a></main>`;
 }
 
@@ -239,7 +239,7 @@ function bindEvents() {
   const passwordToggle = document.querySelector('.show-password');
   passwordToggle?.addEventListener('click', () => { const input = passwordToggle.parentElement.querySelector('input'); input.type = input.type === 'password' ? 'text' : 'password'; passwordToggle.textContent = input.type === 'password' ? 'Show' : 'Hide'; passwordToggle.setAttribute('aria-label', input.type === 'password' ? 'Show password' : 'Hide password'); });
   document.querySelector('#auth-form')?.addEventListener('submit', handleAuth);
-  document.querySelectorAll('[data-action="signout"]').forEach(el => el.addEventListener('click', () => { sessionStorage.removeItem('smartsupply-user'); go('/'); }));
+  document.querySelectorAll('[data-action="signout"]').forEach(el => el.addEventListener('click', () => { sessionStorage.removeItem('smartsupply-user'); sessionStorage.removeItem('smartsupply-token'); go('/'); }));
   document.querySelector('[data-action="dismiss"]')?.addEventListener('click', e => e.target.closest('.alert-banner').remove());
   document.querySelector('[data-action="menu"]')?.addEventListener('click', () => document.querySelector('.sidebar').classList.toggle('mobile-open'));
   const search = document.querySelector('#table-search');
@@ -252,34 +252,46 @@ function bindEvents() {
   bindPredictorEvents();
 }
 
-function handleAuth(event) {
+async function handleAuth(event) {
   event.preventDefault();
   const form = event.currentTarget; const error = document.querySelector('#form-error'); error.textContent = '';
   const values = Object.fromEntries(new FormData(form).entries());
   const email = (values.email || '').trim().toLowerCase();
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { error.textContent = 'Enter a valid email address.'; return; }
   if (!values.password) { error.textContent = 'Enter your password.'; return; }
-  const button = form.querySelector('button[type="submit"]'); button.disabled = true; button.textContent = 'Please wait…';
-  window.setTimeout(() => {
-    const signup = location.pathname === '/signup';
+  const signup = location.pathname === '/signup';
+  const button = form.querySelector('button[type="submit"]');
+  const originalLabel = signup ? 'Create account <span>→</span>' : 'Sign in <span>→</span>';
+  if (signup) {
+    if (!values.name?.trim()) { error.textContent = 'Enter your full name.'; return; }
+    if (values.password.length < 8) { error.textContent = 'Use at least 8 characters for your password.'; return; }
+    if (values.password !== values.confirmPassword) { error.textContent = 'Your passwords do not match.'; return; }
+  }
+  button.disabled = true; button.textContent = 'Please wait…';
+  try {
+    const response = await fetch('http://127.0.0.1:8000/api/auth/' + (signup ? 'signup' : 'signin'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(signup
+        ? { name: values.name.trim(), email, password: values.password, role: values.role || 'Customer' }
+        : { email, password: values.password }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.detail || 'The account service could not complete your request.');
     if (signup) {
-      if (!values.name?.trim()) { error.textContent = 'Enter your full name.'; button.disabled = false; button.innerHTML = 'Create account <span>→</span>'; return; }
-      if (values.password.length < 8) { error.textContent = 'Use at least 8 characters for your password.'; button.disabled = false; button.innerHTML = 'Create account <span>→</span>'; return; }
-      if (values.password !== values.confirmPassword) { error.textContent = 'Your passwords do not match.'; button.disabled = false; button.innerHTML = 'Create account <span>→</span>'; return; }
-      error.textContent = 'Demo sign-up is not connected to an account service. Use one of the demo accounts below.'; button.disabled = false; button.innerHTML = 'Create account <span>→</span>'; return;
+      error.textContent = 'Account created successfully. You can now sign in with your new account.';
+      form.reset();
+      button.disabled = false; button.innerHTML = originalLabel;
+      return;
     }
-    const demoUsers = {
-      'admin@smartsupply.demo': { name: 'Avery Morgan', role: 'Admin', password: 'demo1234' },
-      'logistics@smartsupply.demo': { name: 'Jordan Lee', role: 'Logistics Manager', password: 'demo1234' },
-      'inventory@smartsupply.demo': { name: 'Casey Patel', role: 'Inventory Manager', password: 'demo1234' },
-      'supplier@smartsupply.demo': { name: 'Taylor Brooks', role: 'Supplier', password: 'demo1234' },
-      'customer@smartsupply.demo': { name: 'Jamie Rivera', role: 'Customer', password: 'demo1234' },
-    };
-    const found = demoUsers[email];
-    if (!found || found.password !== values.password) { error.textContent = 'We couldn’t sign you in with those details. Check your email and password.'; button.disabled = false; button.innerHTML = 'Sign in <span>→</span>'; return; }
-    sessionStorage.setItem('smartsupply-user', JSON.stringify({ name: found.name, email, role: found.role }));
+    sessionStorage.setItem('smartsupply-user', JSON.stringify(result.user));
+    sessionStorage.setItem('smartsupply-token', result.access_token);
     const next = new URLSearchParams(location.search).get('next'); go(next?.startsWith('/app') ? next : '/app');
-  }, 350);
+  } catch (err) {
+    error.textContent = err instanceof TypeError
+      ? 'Could not reach the account service. Make sure the backend is running at http://127.0.0.1:8000.'
+      : err.message;
+    button.disabled = false; button.innerHTML = originalLabel;
+  }
 }
 
 function exportVisibleTable(event) {
