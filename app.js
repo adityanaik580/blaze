@@ -281,6 +281,7 @@ function render() {
 async function loadShipmentTracking(path) {
   const host = document.querySelector('.app-content');
   if (!host) return;
+  if (window.shipmentRefreshTimer) clearTimeout(window.shipmentRefreshTimer);
   try {
     const detail = path.startsWith('/app/shipments/') && path !== '/app/shipments';
     const id = path.split('/').pop();
@@ -296,6 +297,7 @@ async function loadShipmentTracking(path) {
       host.innerHTML = `<div class="page-heading"><div><div class="eyebrow">MOVEMENT & VISIBILITY</div><h1>Shipment tracking</h1><p>Current simulated position, delivery progress, and ETA from the API.</p></div><span class="demo-tag">REFRESHES EVERY ${Number(result.refresh_seconds) || 30}s</span></div><section class="panel full-panel"><div class="table-scroll"><table class="data-table"><thead><tr><th>SHIPMENT</th><th>SUPPLIER</th><th>DISPATCH BRANCH</th><th>CURRENT POSITION</th><th>STATUS / PROGRESS</th><th>ETA</th></tr></thead><tbody>${shipments.map(s => `<tr><td><a class="table-id" href="/app/shipments/${encodeURIComponent(s.id)}" data-route="/app/shipments/${encodeURIComponent(s.id)}">${escapeHtml(s.id)}</a><small>${escapeHtml(s.product || '')}</small></td><td>${escapeHtml(s.supplier || '')}</td><td>${escapeHtml(s.origin_branch?.name || '')}</td><td>${escapeHtml(s.current_location?.label || '')}</td><td>${badge(s.status)}<small>${Math.round((s.progress || 0) * 100)}% along route</small></td><td>${escapeHtml(s.eta_at ? new Date(s.eta_at).toLocaleString() : '')}</td></tr>`).join('') || '<tr><td colspan="6">No shipments are assigned to this account.</td></tr>'}</tbody></table></div></section><p class="data-note">Role-scoped records come from MongoDB through FastAPI. Coordinates and progress are simulated from dispatch and ETA timestamps; no live GPS feed is connected.</p>`;
     }
     host.querySelectorAll('[data-route]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); go(el.dataset.route); }));
+    if (!detail) window.shipmentRefreshTimer = setTimeout(() => loadShipmentTracking(path), 30000);
   } catch (error) {
     host.insertAdjacentHTML('afterbegin', `<div class="alert-banner"><span class="alert-symbol">!</span><div><b>Could not load shipment tracking</b><span>${escapeHtml(error.message)} Check that the API and MongoDB are running.</span></div></div>`);
   }

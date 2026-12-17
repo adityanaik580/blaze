@@ -76,7 +76,7 @@ def initialize():
     mongo_db.notifications.create_index([("user_email", 1), ("created_at", -1)])
     for email,name,role,supplier,customer in DEMO_USERS:
         mongo_db.users.update_one({"email":email},{"$setOnInsert":{"email":email,"name":name,"role":role,"password_hash":password_hash("demo1234"),"supplier":supplier,"customer_email":customer,"created_at":time.time()}},upsert=True)
-    for collection, key, seed_records in (("inventory","sku",INVENTORY),("shipments","id",SHIPMENTS),("suppliers","name",SUPPLIERS),("orders","id",ORDERS)):
+    for collection, key, seed_records in (("inventory","sku",INVENTORY),("shipments","id",SHIPMENTS),("suppliers","name",SUPPLIERS),("orders","id",ORDERS),("branches","id",BRANCHES)):
         for record in seed_records:
             mongo_db[collection].update_one({key:record[key]},{"$setOnInsert":record},upsert=True)
 
@@ -93,7 +93,7 @@ async def lifespan(_app):
 app.router.lifespan_context = lifespan
 
 def records(table: str):
-    if table not in {"inventory", "shipments", "suppliers", "orders"}:
+    if table not in {"inventory", "shipments", "suppliers", "orders", "branches"}:
         raise ValueError("Unknown seed table")
     return list(mongo_db[table].find({}, {"_id":0}))
 
@@ -187,11 +187,12 @@ def distance_km(a, b):
     return 6371 * 2 * math.asin(math.sqrt(h))
 
 def shipment_tracking_record(shipment):
-    destination = shipment.get("destination_coordinates") or DESTINATION_COORDINATES.get(shipment["destination"], BRANCHES[0]["coordinates"])
+    branches_data = records("branches")
+    destination = shipment.get("destination_coordinates") or DESTINATION_COORDINATES.get(shipment["destination"], branches_data[0]["coordinates"])
     sku = shipment.get("sku") or SHIPMENT_SKUS.get(shipment["id"], "PPR-A4-80")
     quantity = shipment.get("quantity") or SHIPMENT_QUANTITIES.get(shipment["id"], 1)
-    eligible = [branch for branch in BRANCHES if branch["stock"].get(sku, 0) >= quantity]
-    branch = min(eligible or BRANCHES, key=lambda item: distance_km(item["coordinates"], destination))
+    eligible = [branch for branch in branches_data if branch["stock"].get(sku, 0) >= quantity]
+    branch = min(eligible or branches_data, key=lambda item: distance_km(item["coordinates"], destination))
     eta = datetime.fromisoformat(shipment["estimated_delivery_at"].replace("Z", "+00:00"))
     start = datetime.fromisoformat(shipment["dispatched_at"].replace("Z", "+00:00"))
     if eta.tzinfo is None: eta = eta.replace(tzinfo=timezone.utc)
@@ -229,7 +230,7 @@ def shipment_tracking_record(shipment):
     }
 
 def public_branches():
-    return [{k:b[k] for k in ("id","name","city","type","coordinates")} for b in BRANCHES]
+    return [{k:b[k] for k in ("id","name","city","type","coordinates")} for b in records("branches")]
 
 def visible_orders(user):
     items=records("orders")
