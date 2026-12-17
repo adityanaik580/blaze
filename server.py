@@ -21,8 +21,10 @@ class AppHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/runtime-config.js":
             payload = {
-                "apiBaseUrl": os.environ.get("VITE_API_BASE_URL", "").strip(),
+                "apiBaseUrl": os.environ.get("VITE_API_BASE_URL", "http://127.0.0.1:8000").strip(),
                 "inventoryForecastPath": os.environ.get("VITE_INVENTORY_FORECAST_PATH", "").strip(),
+                "googleMapsApiKey": os.environ.get("VITE_GOOGLE_MAPS_API_KEY", "").strip(),
+                "googleMapsMapId": os.environ.get("VITE_GOOGLE_MAPS_MAP_ID", "").strip(),
             }
             body = f"window.RUNTIME_CONFIG = {json.dumps(payload)};".encode()
             self.send_response(200)

@@ -1,6 +1,7 @@
 const root = document.querySelector('#root');
 import { predictorItems } from './sample-data.js';
 import { loadInventoryForecast } from './api.js';
+import { trackingPageHTML, bindTrackingPage, cleanupTrackingPage } from './tracking.js';
 
 const data = {
   shipments: [
@@ -31,7 +32,7 @@ const data = {
 const routeLabels = {
   '/app': 'Overview', '/app/shipments': 'Shipments', '/app/inventory': 'Inventory',
   '/app/suppliers': 'Suppliers', '/app/orders': 'Orders', '/app/distribution': 'Distribution',
-  '/app/analytics': 'Analytics', '/app/ai-insights': 'AI insights', '/app/inventory-predictor': 'Inventory predictor', '/app/notifications': 'Notifications', '/app/profile': 'My profile',
+  '/app/analytics': 'Analytics', '/app/ai-insights': 'AI insights', '/app/inventory-predictor': 'Inventory predictor', '/app/tracking': 'Live tracking', '/app/notifications': 'Notifications', '/app/profile': 'My profile',
 };
 
 const icons = {
@@ -87,12 +88,12 @@ function authPage(mode) {
   return `<main class="auth-shell"><a class="brand auth-brand" href="/" data-route="/"><span class="brand-mark"><span></span><span></span><span></span></span><span>smart<span class="brand-strong">supply</span><small>AI</small></span></a><div class="auth-card"><div class="auth-top"><div class="eyebrow">${signup ? 'YOUR SUPPLY CHAIN, IN SYNC' : 'WELCOME BACK'}</div><h1>${signup ? 'Create your workspace' : 'Sign in to SmartSupply'}</h1><p>${signup ? 'Get a clearer view of the work that keeps everything moving.' : 'Your operations are right where you left them.'}</p></div>
       <form id="auth-form" novalidate>${signup ? `<label>Full name<input name="name" autocomplete="name" placeholder="e.g. Jamie Rivera" required /></label>` : ''}<label>Work email<input name="email" type="email" autocomplete="email" placeholder="you@company.com" required /></label><label>Password<div class="password-wrap"><input name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="${signup ? 'At least 8 characters' : 'Enter your password'}" required /><button type="button" class="show-password" aria-label="Show password">Show</button></div></label>${signup ? `<label>Confirm password<input name="confirmPassword" type="password" autocomplete="new-password" placeholder="Re-enter your password" required /><small class="field-hint">Use at least 8 characters.</small></label><label>Role<select name="role"><option>Customer</option><option>Inventory Manager</option><option>Logistics Manager</option><option>Supplier</option></select><small class="field-hint">Demo role selection; admin access is not available for self sign-up.</small></label>` : `<div class="form-meta"><label class="checkbox-label"><input type="checkbox" name="remember" /> Remember me</label><a href="/forgot-password" data-route="/forgot-password">Forgot password?</a></div>`}<div class="form-error" id="form-error" role="alert"></div><button class="button button-dark auth-submit" type="submit">${signup ? 'Create account' : 'Sign in'} <span>→</span></button></form>
       <div class="auth-switch">${signup ? 'Already have an account?' : 'New to SmartSupply?'} <a href="/${signup ? 'signin' : 'signup'}" data-route="/${signup ? 'signin' : 'signup'}">${signup ? 'Sign in' : 'Create an account'}</a></div>
-      <div class="demo-box"><span class="demo-label">DEMO ACCESS</span><div><b>Admin</b><span>admin@smartsupply.demo</span><code>demo1234</code></div><div><b>Logistics</b><span>logistics@smartsupply.demo</span><code>demo1234</code></div><div><b>Inventory</b><span>inventory@smartsupply.demo</span><code>demo1234</code></div><p>Demo accounts authenticate through the FastAPI backend. Demo mode is not production authentication.</p></div>
+      <div class="demo-box"><span class="demo-label">DEMO ACCESS</span><div><b>Admin</b><span>admin@smartsupply.demo</span><code>demo1234</code></div><div><b>Logistics</b><span>logistics@smartsupply.demo</span><code>demo1234</code></div><div><b>Inventory</b><span>inventory@smartsupply.demo</span><code>demo1234</code></div><div><b>Driver</b><span>driver@smartsupply.demo</span><code>demo1234</code></div><p>Demo accounts authenticate through the FastAPI backend. Demo mode is not production authentication.</p></div>
     </div><a class="auth-back" href="/" data-route="/">← Back to home</a></main>`;
 }
 
 const navGroups = [
-  { title: 'WORKSPACE', links: [['/app', 'grid', 'Overview'], ['/app/shipments', 'truck', 'Shipments'], ['/app/inventory', 'box', 'Inventory'], ['/app/inventory-predictor', 'chart', 'Inventory predictor'], ['/app/suppliers', 'people', 'Suppliers'], ['/app/orders', 'receipt', 'Orders'], ['/app/distribution', 'chart', 'Distribution']] },
+  { title: 'WORKSPACE', links: [['/app', 'grid', 'Overview'], ['/app/shipments', 'truck', 'Shipments'], ['/app/tracking', 'truck', 'Live tracking'], ['/app/inventory', 'box', 'Inventory'], ['/app/inventory-predictor', 'chart', 'Inventory predictor'], ['/app/suppliers', 'people', 'Suppliers'], ['/app/orders', 'receipt', 'Orders'], ['/app/distribution', 'chart', 'Distribution']] },
   { title: 'INTELLIGENCE', links: [['/app/analytics', 'chart', 'Analytics'], ['/app/ai-insights', 'sparkle', 'AI insights']] },
 ];
 
@@ -124,6 +125,7 @@ let predictorForecast = null;
 let predictorForecastError = '';
 let predictorLoading = false;
 let predictorHorizon = 14;
+let trackingPageActive = false;
 const orderedRestocks = new Set(JSON.parse(localStorage.getItem('smartsupply-ordered-restocks') || '[]'));
 
 function predictorDays(item) { return item.usage > 0 ? Math.ceil(item.stock / item.usage) : null; }
@@ -194,6 +196,7 @@ async function refreshPredictorForecast() {
 
 function modulePage(path) {
   if (path === '/app/inventory-predictor') return inventoryPredictorPage();
+  if (path === '/app/tracking') return trackingPageHTML();
   if (path === '/app/shipments') return `<div class="page-heading"><div><div class="eyebrow">MOVEMENT & VISIBILITY</div><h1>Shipments</h1><p>Monitor delivery progress, estimated arrivals, and exceptions.</p></div><button class="button button-dark" data-action="export">Export list ↓</button></div><section class="panel full-panel"><div class="panel-toolbar"><div class="filter-tabs"><button class="selected" data-filter="all">All <b>4</b></button><button data-filter="delayed">Delayed <b>1</b></button><button data-filter="in transit">In transit <b>1</b></button><button data-filter="delivered">Delivered <b>1</b></button></div><label class="table-search">${icon('search')}<input id="table-search" placeholder="Search shipments..." /></label></div>${shipmentTable(data.shipments)}</section><p class="data-note">Shipment movement is simulated demo data. No live GPS source is connected.</p>`;
   if (path.startsWith('/app/shipments/')) return shipmentDetail(path.split('/').pop());
   if (path === '/app/inventory') return `<div class="page-heading"><div><div class="eyebrow">STOCK & AVAILABILITY</div><h1>Inventory</h1><p>Available stock is on-hand quantity minus reserved quantity.</p></div><button class="button button-dark" data-action="adjust">＋ Record stock movement</button></div><div class="inventory-summary"><div class="summary-card"><small>PRODUCTS TRACKED</small><b>42 <em>SKUs</em></b></div><div class="summary-card warn-summary"><small>LOW STOCK</small><b>7 <em>below threshold</em></b></div><div class="summary-card critical-summary"><small>OUT OF STOCK</small><b>2 <em>need reorder</em></b></div><div class="summary-card"><small>INCOMING</small><b>1,480 <em>units</em></b></div></div><section class="panel full-panel"><div class="panel-heading"><div><h2>Stock by product</h2><p>Available stock = on-hand − reserved</p></div><label class="table-search">${icon('search')}<input id="table-search" placeholder="Search products or SKU..." /></label></div><div class="table-scroll"><table class="data-table inventory-table"><thead><tr><th>PRODUCT / SKU</th><th>WAREHOUSE</th><th>ON HAND</th><th>RESERVED</th><th>AVAILABLE</th><th>REORDER LEVEL</th><th>STATUS</th></tr></thead><tbody>${data.inventory.map(p => { const available = p.onhand - p.reserved; const status = available === 0 ? ['Out of stock', 'red'] : available < p.threshold ? ['Low stock', 'amber'] : ['Healthy', 'green']; return `<tr data-search="${escapeHtml(`${p.sku} ${p.name} ${p.warehouse}`.toLowerCase())}"><td><a href="/app/inventory/${p.sku}" data-route="/app/inventory/${p.sku}" class="table-id">${p.name}</a><small>${p.sku}</small></td><td>${p.warehouse}</td><td>${p.onhand.toLocaleString()} ${p.unit}</td><td>${p.reserved.toLocaleString()} ${p.unit}</td><td><b>${available.toLocaleString()} ${p.unit}</b></td><td>${p.threshold.toLocaleString()} ${p.unit}</td><td>${badge(status[0], status[1])}</td></tr>`; }).join('')}</tbody></table></div></section><p class="data-note">Stock levels are demo data. Shipment status changes do not adjust inventory; record movements explicitly.</p>`;
@@ -212,11 +215,12 @@ function shipmentDetail(id) {
   const s = data.shipments.find(item => item.id === id);
   if (!s) return `<div class="page-heading"><div><div class="eyebrow">SHIPMENT NOT FOUND</div><h1>We couldn't find that shipment.</h1></div><button class="button button-white" data-route="/app/shipments">← Back to shipments</button></div>`;
   const late = s.status === 'Delayed';
-  return `<div class="page-heading"><div><div class="eyebrow"><a href="/app/shipments" data-route="/app/shipments">SHIPMENTS</a> / ${s.id}</div><h1>${s.id} ${badge(s.status, s.tone)}</h1><p>Order ${s.order} · ${s.product}</p></div><button class="button button-white" data-action="export">Export details ↓</button></div>${late ? `<div class="alert-banner"><span class="alert-symbol">!</span><div><b>This shipment is running behind schedule</b><span>Estimated arrival is 1 day later than planned. Tracking data is simulated for this demo.</span></div></div>` : ''}<div class="detail-grid"><section class="panel detail-route"><div class="panel-heading"><div><h2>Delivery route</h2><p>Simulated tracking · last updated ${s.updated}</p></div>${badge(s.status, s.tone)}</div><div class="route-endpoints"><div><i class="endpoint-dot"></i><small>ORIGIN</small><b>${s.origin}</b><span>${s.supplier}</span></div><div class="route-connector"><i></i><span>DEMO ROUTE</span></div><div><i class="endpoint-dot destination"></i><small>DESTINATION</small><b>${s.destination}</b><span>Customer delivery</span></div></div><div class="eta-box"><span>${icon('clock')} ESTIMATED ARRIVAL</span><b>${s.eta}</b></div></section><section class="panel"><div class="panel-heading"><div><h2>Tracking timeline</h2><p>Shipment events</p></div></div><div class="timeline"><div class="timeline-item done"><i></i><span><b>Order confirmed</b><small>Shipment prepared for dispatch</small><em>Dec 14, 9:30 AM · ${s.origin}</em></span></div><div class="timeline-item done"><i></i><span><b>Dispatched</b><small>Carrier picked up the shipment</small><em>Dec 15, 11:15 AM · ${s.origin}</em></span></div><div class="timeline-item ${late ? 'problem' : 'done'}"><i></i><span><b>${late ? 'Delivery delayed' : 'In transit'}</b><small>${late ? 'Carrier reported a delay on this route' : 'Shipment is moving to its destination'}</small><em>Dec 16, 3:40 PM · Simulated event</em></span></div><div class="timeline-item future"><i></i><span><b>Estimated delivery</b><small>Arrival at customer location</small><em>${s.eta}</em></span></div></div></section><section class="panel detail-facts"><h2>Shipment details</h2><div><span>Supplier</span><b>${s.supplier}</b></div><div><span>Order reference</span><b>${s.order}</b></div><div><span>Planned delivery</span><b>Dec 16, 2026</b></div><div><span>Last updated</span><b>${s.updated}</b></div><div><span>Tracking source</span><b>Seeded demo events</b></div></section></div><p class="data-note">This demo uses simulated tracking events. No live GPS or carrier integration is connected.</p>`;
+  return `<div class="page-heading"><div><div class="eyebrow"><a href="/app/shipments" data-route="/app/shipments">SHIPMENTS</a> / ${s.id}</div><h1>${s.id} ${badge(s.status, s.tone)}</h1><p>Order ${s.order} · ${s.product}</p></div><div class="tracking-detail-actions"><a class="button button-dark" href="/app/tracking?shipment=${s.id}" data-route="/app/tracking?shipment=${s.id}">View live map</a><button class="button button-white" data-action="export">Export details ↓</button></div></div>${late ? `<div class="alert-banner"><span class="alert-symbol">!</span><div><b>This shipment is running behind schedule</b><span>Estimated arrival is 1 day later than planned. Tracking data is simulated for this demo.</span></div></div>` : ''}<div class="detail-grid"><section class="panel detail-route"><div class="panel-heading"><div><h2>Delivery route</h2><p>Simulated tracking · last updated ${s.updated}</p></div>${badge(s.status, s.tone)}</div><div class="route-endpoints"><div><i class="endpoint-dot"></i><small>ORIGIN</small><b>${s.origin}</b><span>${s.supplier}</span></div><div class="route-connector"><i></i><span>DEMO ROUTE</span></div><div><i class="endpoint-dot destination"></i><small>DESTINATION</small><b>${s.destination}</b><span>Customer delivery</span></div></div><div class="eta-box"><span>${icon('clock')} ESTIMATED ARRIVAL</span><b>${s.eta}</b></div></section><section class="panel"><div class="panel-heading"><div><h2>Tracking timeline</h2><p>Shipment events</p></div></div><div class="timeline"><div class="timeline-item done"><i></i><span><b>Order confirmed</b><small>Shipment prepared for dispatch</small><em>Dec 14, 9:30 AM · ${s.origin}</em></span></div><div class="timeline-item done"><i></i><span><b>Dispatched</b><small>Carrier picked up the shipment</small><em>Dec 15, 11:15 AM · ${s.origin}</em></span></div><div class="timeline-item ${late ? 'problem' : 'done'}"><i></i><span><b>${late ? 'Delivery delayed' : 'In transit'}</b><small>${late ? 'Carrier reported a delay on this route' : 'Shipment is moving to its destination'}</small><em>Dec 16, 3:40 PM · Simulated event</em></span></div><div class="timeline-item future"><i></i><span><b>Estimated delivery</b><small>Arrival at customer location</small><em>${s.eta}</em></span></div></div></section><section class="panel detail-facts"><h2>Shipment details</h2><div><span>Supplier</span><b>${s.supplier}</b></div><div><span>Order reference</span><b>${s.order}</b></div><div><span>Planned delivery</span><b>Dec 16, 2026</b></div><div><span>Last updated</span><b>${s.updated}</b></div><div><span>Tracking source</span><b>Seeded demo events</b></div></section></div><p class="data-note">This demo uses simulated tracking events. No live GPS or carrier integration is connected.</p>`;
 }
 
 function render() {
   let path = location.pathname.replace(/\/$/, '') || '/';
+  if (trackingPageActive && path !== '/app/tracking') { cleanupTrackingPage(); trackingPageActive = false; }
   if (path.startsWith('/app')) {
     if (!getUser()) { history.replaceState({}, '', `/signin?next=${encodeURIComponent(path)}`); path = '/signin'; }
   }
@@ -250,6 +254,10 @@ function bindEvents() {
   document.querySelector('[data-action="new-order"]')?.addEventListener('click', () => showToast('Order creation is not configured in this demo.'));
   document.querySelector('[data-action="mark-read"]')?.addEventListener('click', () => { document.querySelectorAll('.unread-dot').forEach(dot => dot.remove()); showToast('Notifications marked as read for this view.'); });
   bindPredictorEvents();
+  if (location.pathname.replace(/\/$/, '') === '/app/tracking' && getUser()) {
+    trackingPageActive = true;
+    bindTrackingPage({ onToast: showToast, onRoute: (path) => go(path) });
+  }
 }
 
 async function handleAuth(event) {
@@ -269,7 +277,8 @@ async function handleAuth(event) {
   }
   button.disabled = true; button.textContent = 'Please wait…';
   try {
-    const response = await fetch('http://127.0.0.1:8000/api/auth/' + (signup ? 'signup' : 'signin'), {
+    const apiBase = (window.RUNTIME_CONFIG?.apiBaseUrl || 'http://127.0.0.1:8000').replace(/\/$/, '');
+    const response = await fetch(`${apiBase}/api/auth/${signup ? 'signup' : 'signin'}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(signup
         ? { name: values.name.trim(), email, password: values.password, role: values.role || 'Customer' }
