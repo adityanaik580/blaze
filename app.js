@@ -164,6 +164,7 @@ function initCustomerTracking() {
   const grid = document.querySelector('#customer-tracking-grid');
   let map = null;
   let firstLoad = true;
+  let hasLoadedTracking = false;
   const routeLayers = new Map();
   const packageMarkers = new Map();
   const branchMarkers = new Map();
@@ -236,7 +237,13 @@ function initCustomerTracking() {
       state.hidden = true;
       grid.hidden = false;
       updateMap(result);
+      hasLoadedTracking = true;
     } catch (error) {
+      if (hasLoadedTracking) {
+        const updated = document.querySelector('#customer-map-updated');
+        if (updated) updated.textContent = `Refresh failed; showing last update. ${error.message}`;
+        return;
+      }
       grid.hidden = true;
       state.hidden = false;
       state.innerHTML = `<b>We couldn’t load your package tracking.</b><span>${escapeHtml(error.message)} <button type="button" id="retry-customer-tracking">Try again</button></span>`;
@@ -286,25 +293,41 @@ function render() {
   else if (path.startsWith('/app')) root.innerHTML = appShell(path, modulePage(path));
   else root.innerHTML = `<main class="not-found"><span class="brand-mark"><span></span><span></span><span></span></span><div class="eyebrow">404 · PAGE NOT FOUND</div><h1>This page seems to have gone off route.</h1><p>Let's get you back to a clearer view.</p><a class="button button-dark" href="/" data-route="/">Back to home →</a></main>`;
   bindEvents();
-  if (path === '/app/shipments' || path.startsWith('/app/shipments/')) loadShipmentTracking(path);
+  if (path.startsWith('/app/shipments/') || (path === '/app/shipments' && getUser()?.role !== 'Customer')) loadShipmentTracking(path);
 }
 
 async function loadShipmentTracking(path) {
   const host = document.querySelector('.app-content');
   if (!host) return;
+  if (window.shipmentRefreshTimer) clearTimeout(window.shipmentRefreshTimer);
   try {
     const detail = path.startsWith('/app/shipments/') && path !== '/app/shipments';
     const id = path.split('/').pop();
-    const response = await fetch(`${API_BASE}/api/shipments${detail ? `/${encodeURIComponent(id)}` : ''}`, { headers: apiHeaders() });
+    const endpoint = detail ? `/api/shipments/${encodeURIComponent(id)}` : '/api/shipments/tracking';
+    const response = await fetch(`${API_BASE}${endpoint}`, { headers: apiHeaders() });
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || 'Shipment data is unavailable.');
     if (detail) {
       const events = [...(result.events || [])].sort((a, b) => (a.event_time || '').localeCompare(b.event_time || ''));
       host.innerHTML = `<div class="page-heading"><div><div class="eyebrow"><a href="/app/shipments" data-route="/app/shipments">SHIPMENTS</a> / ${escapeHtml(result.id)}</div><h1>${escapeHtml(result.id)} ${badge(result.status)}</h1><p>Order ${escapeHtml(result.order_id || '')} · ${escapeHtml(result.product || '')}</p></div><a class="button button-white" href="/app/shipments" data-route="/app/shipments">← All shipments</a></div><div class="detail-grid"><section class="panel detail-route"><div class="panel-heading"><div><h2>Delivery route</h2><p>Demo tracking · last updated ${escapeHtml(result.updated_at || 'unknown')}</p></div></div><div class="route-endpoints"><div><small>ORIGIN</small><b>${escapeHtml(result.origin || '—')}</b><span>${escapeHtml(result.supplier || '')}</span></div><div class="route-connector"><i></i><span>DEMO ROUTE</span></div><div><small>DESTINATION</small><b>${escapeHtml(result.destination || '—')}</b></div></div><div class="eta-box"><span>ESTIMATED ARRIVAL</span><b>${escapeHtml(result.estimated_delivery_at || 'Not available')}</b></div></section><section class="panel"><div class="panel-heading"><div><h2>Tracking timeline</h2><p>Recorded shipment events</p></div></div><div class="timeline">${events.length ? events.map(e => `<div class="timeline-item done"><i></i><span><b>${escapeHtml(e.status)}</b><small>${escapeHtml(e.description || '')}</small><em>${escapeHtml(e.event_time || '')} · ${escapeHtml(e.location || 'Demo event')}</em></span></div>`).join('') : '<p class="empty-state">No tracking events recorded yet.</p>'}</div></section></div><p class="data-note">Tracking events are simulated demo records; there is no live GPS or carrier connection.</p>`;
+    } else if (document.querySelector('#shipment-map')) {
+      const shipments = result.shipments || [];
+      data.shipments = shipments.map(s => ({
+        id:s.id, order:s.order_id, product:s.product, supplier:s.supplier, origin:s.origin_branch.city,
+        destination:s.destination.label, status:s.status, eta:new Date(s.eta_at).toLocaleString(),
+        updated:new Date(s.last_updated).toLocaleTimeString(), tone:s.status === 'Delayed' || s.status === 'Exception' ? 'red' : s.status === 'Delivered' ? 'green' : 'blue',
+        originPoint:s.origin_branch.coordinates, currentPoint:s.current_location.coordinates, destinationPoint:s.destination.coordinates,
+      }));
+      const list = document.querySelector('#map-shipment-items');
+      list.innerHTML = data.shipments.map(s => `<article class="map-shipment-item" data-map-item="${escapeHtml(s.id)}" data-search="${escapeHtml(`${s.id} ${s.order} ${s.product} ${s.supplier} ${s.origin} ${s.destination}`.toLowerCase())}"><button class="map-shipment-focus" type="button" data-focus-shipment="${escapeHtml(s.id)}"><span class="map-shipment-dot ${s.tone}"></span><span class="map-shipment-copy"><b>${escapeHtml(s.id)}</b><small>${escapeHtml(s.origin)} → ${escapeHtml(s.destination)}</small><small>${escapeHtml(s.supplier)}</small></span><span class="map-shipment-meta">${badge(s.status,s.tone)}<small>ETA ${escapeHtml(s.eta)}</small></span></button><a href="/app/shipments/${encodeURIComponent(s.id)}" data-route="/app/shipments/${encodeURIComponent(s.id)}">Shipment details ${icon('arrow')}</a></article>`).join('');
+      document.querySelectorAll('[data-route]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); go(el.dataset.route); }));
+      initShipmentMap();
     } else {
-      host.innerHTML = `<div class="page-heading"><div><div class="eyebrow">MOVEMENT & VISIBILITY</div><h1>Shipments</h1><p>Track status, estimated arrival, and shipment events.</p></div><span class="demo-tag">ROLE-SCOPED TRACKING</span></div><section class="panel full-panel"><div class="table-scroll"><table class="data-table"><thead><tr><th>SHIPMENT</th><th>ORDER</th><th>SUPPLIER</th><th>DESTINATION</th><th>STATUS</th><th>EST. ARRIVAL</th></tr></thead><tbody>${result.map(s => `<tr><td><a class="table-id" href="/app/shipments/${encodeURIComponent(s.id)}" data-route="/app/shipments/${encodeURIComponent(s.id)}">${escapeHtml(s.id)}</a><small>${escapeHtml(s.product || '')}</small></td><td>${escapeHtml(s.order_id || '—')}</td><td>${escapeHtml(s.supplier || '—')}</td><td>${escapeHtml(s.destination || '—')}</td><td>${badge(s.status)}</td><td>${escapeHtml(s.estimated_delivery_at || '—')}</td></tr>`).join('') || '<tr><td colspan="6">No shipments are assigned to this account.</td></tr>'}</tbody></table></div></section><p class="data-note">The API scopes visible shipments to your role or account. Seeded tracking is simulated.</p>`;
+      const shipments = result.shipments || [];
+      host.innerHTML = `<div class="page-heading"><div><div class="eyebrow">MOVEMENT & VISIBILITY</div><h1>Shipment tracking</h1><p>Current simulated position, delivery progress, and ETA from the API.</p></div><span class="demo-tag">REFRESHES EVERY ${Number(result.refresh_seconds) || 30}s</span></div><section class="panel full-panel"><div class="table-scroll"><table class="data-table"><thead><tr><th>SHIPMENT</th><th>SUPPLIER</th><th>DISPATCH BRANCH</th><th>CURRENT POSITION</th><th>STATUS / PROGRESS</th><th>ETA</th></tr></thead><tbody>${shipments.map(s => `<tr><td><a class="table-id" href="/app/shipments/${encodeURIComponent(s.id)}" data-route="/app/shipments/${encodeURIComponent(s.id)}">${escapeHtml(s.id)}</a><small>${escapeHtml(s.product || '')}</small></td><td>${escapeHtml(s.supplier || '')}</td><td>${escapeHtml(s.origin_branch?.name || '')}</td><td>${escapeHtml(s.current_location?.label || '')}</td><td>${badge(s.status)}<small>${Math.round((s.progress || 0) * 100)}% along route</small></td><td>${escapeHtml(s.eta_at ? new Date(s.eta_at).toLocaleString() : '')}</td></tr>`).join('') || '<tr><td colspan="6">No shipments are assigned to this account.</td></tr>'}</tbody></table></div></section><p class="data-note">Role-scoped records come from MongoDB through FastAPI. Coordinates and progress are simulated from dispatch and ETA timestamps; no live GPS feed is connected.</p>`;
     }
     host.querySelectorAll('[data-route]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); go(el.dataset.route); }));
+    if (!detail) window.shipmentRefreshTimer = setTimeout(() => loadShipmentTracking(path), 30000);
   } catch (error) {
     host.insertAdjacentHTML('afterbegin', `<div class="alert-banner"><span class="alert-symbol">!</span><div><b>Could not load shipment tracking</b><span>${escapeHtml(error.message)} Check that the API and MongoDB are running.</span></div></div>`);
   }
@@ -391,7 +414,9 @@ function initShipmentMap() {
     mapElement.innerHTML = '<div class="map-unavailable">Map library unavailable. Check your internet connection and reload.</div>';
     return;
   }
+  window.shipmentMapInstance?.remove();
   const map = L.map(mapElement, { scrollWheelZoom: false }).setView([47.2, -120.5], 6);
+  window.shipmentMapInstance = map;
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',

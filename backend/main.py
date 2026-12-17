@@ -94,7 +94,7 @@ def initialize_mongo():
     mongo_db.notifications.create_index([("user_email", 1), ("created_at", -1)])
     for email,name,role,supplier,customer in DEMO_USERS:
         mongo_db.users.update_one({"email":email},{"$setOnInsert":{"email":email,"name":name,"role":role,"password_hash":password_hash("demo1234"),"supplier":supplier,"customer_email":customer,"created_at":time.time()}},upsert=True)
-    for collection,key,seed_records in (("inventory","sku",INVENTORY),("shipments","id",SHIPMENTS),("suppliers","name",SUPPLIERS),("orders","id",ORDERS)):
+    for collection,key,seed_records in (("inventory","sku",INVENTORY),("shipments","id",SHIPMENTS),("suppliers","name",SUPPLIERS),("orders","id",ORDERS),("branches","id",BRANCHES)):
         for record in seed_records:
             mongo_db[collection].update_one({key:record[key]},{"$setOnInsert":record},upsert=True)
 
@@ -106,7 +106,7 @@ def initialize_sqlite():
         db.execute("CREATE TABLE IF NOT EXISTS app_records(collection_name TEXT NOT NULL,record_key TEXT NOT NULL,payload_json TEXT NOT NULL,PRIMARY KEY(collection_name,record_key))")
         for email,name,role,supplier,customer in DEMO_USERS:
             db.execute("INSERT OR IGNORE INTO users(email,name,role,password_hash,supplier,customer_email,created_at) VALUES(?,?,?,?,?,?,?)",(email,name,role,password_hash("demo1234"),supplier,customer,time.time()))
-        for collection,key,seed_records in (("inventory","sku",INVENTORY),("shipments","id",SHIPMENTS),("suppliers","name",SUPPLIERS),("orders","id",ORDERS)):
+        for collection,key,seed_records in (("inventory","sku",INVENTORY),("shipments","id",SHIPMENTS),("suppliers","name",SUPPLIERS),("orders","id",ORDERS),("branches","id",BRANCHES)):
             for record in seed_records:
                 db.execute("INSERT OR IGNORE INTO app_records(collection_name,record_key,payload_json) VALUES(?,?,?)",(collection,record[key],json.dumps(record)))
 
@@ -138,13 +138,13 @@ async def lifespan(_app):
 app.router.lifespan_context=lifespan
 
 def records(table: str):
-    if table not in {"inventory","shipments","suppliers","orders"}: raise ValueError("Unknown seed table")
+    if table not in {"inventory","shipments","suppliers","orders","branches"}: raise ValueError("Unknown seed table")
     if STORAGE_BACKEND=="mongodb": return list(mongo_db[table].find({}, {"_id":0}))
     with connect() as db:
         return [json.loads(row["payload_json"]) for row in db.execute("SELECT payload_json FROM app_records WHERE collection_name=?",(table,))]
 
 def save_record(table: str,key: str,value: dict):
-    key_column={"inventory":"sku","shipments":"id","suppliers":"name","orders":"id"}[table]
+    key_column={"inventory":"sku","shipments":"id","suppliers":"name","orders":"id","branches":"id"}[table]
     if STORAGE_BACKEND=="mongodb":
         mongo_db[table].update_one({key_column:key},{"$set":value})
     else:
@@ -273,7 +273,7 @@ def distance_km(a, b):
     return 6371 * 2 * math.asin(math.sqrt(h))
 
 def nearest_stock_branch(sku, quantity, destination):
-    eligible=[branch for branch in BRANCHES if branch["stock"].get(sku,0)>=quantity]
+    eligible=[branch for branch in records("branches") if branch["stock"].get(sku,0)>=quantity]
     if not eligible: raise HTTPException(409,"No fulfillment branch currently has enough stock for that quantity")
     return min(eligible,key=lambda item:distance_km(item["coordinates"],destination))
 
@@ -319,7 +319,7 @@ def shipment_tracking_record(shipment):
     }
 
 def public_branches():
-    return [{k:b[k] for k in ("id","name","city","type","coordinates")} for b in BRANCHES]
+    return [{k:b[k] for k in ("id","name","city","type","coordinates")} for b in records("branches")]
 
 def visible_orders(user):
     items=records("orders")
