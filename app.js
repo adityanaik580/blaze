@@ -50,6 +50,8 @@ function icon(name, cls = '') { return `<span class="icon ${cls}" aria-hidden="t
 function badge(text, tone = 'gray') { return `<span class="badge ${tone}"><i></i>${text}</span>`; }
 function escapeHtml(value = '') { return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])); }
 function getUser() { try { return JSON.parse(sessionStorage.getItem('smartsupply-user')); } catch { return null; } }
+const API_BASE = 'http://127.0.0.1:8000';
+function apiHeaders() { return { Authorization: `Bearer ${sessionStorage.getItem('smartsupply-token') || ''}` }; }
 function go(path) { history.pushState({}, '', path); render(); window.scrollTo(0, 0); }
 
 function landing() {
@@ -151,6 +153,28 @@ function render() {
   else if (path.startsWith('/app')) root.innerHTML = appShell(path, modulePage(path));
   else root.innerHTML = `<main class="not-found"><span class="brand-mark"><span></span><span></span><span></span></span><div class="eyebrow">404 · PAGE NOT FOUND</div><h1>This page seems to have gone off route.</h1><p>Let's get you back to a clearer view.</p><a class="button button-dark" href="/" data-route="/">Back to home →</a></main>`;
   bindEvents();
+  if (path === '/app/shipments' || path.startsWith('/app/shipments/')) loadShipmentTracking(path);
+}
+
+async function loadShipmentTracking(path) {
+  const host = document.querySelector('.app-content');
+  if (!host) return;
+  try {
+    const detail = path.startsWith('/app/shipments/') && path !== '/app/shipments';
+    const id = path.split('/').pop();
+    const response = await fetch(`${API_BASE}/api/shipments${detail ? `/${encodeURIComponent(id)}` : ''}`, { headers: apiHeaders() });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || 'Shipment data is unavailable.');
+    if (detail) {
+      const events = [...(result.events || [])].sort((a, b) => (a.event_time || '').localeCompare(b.event_time || ''));
+      host.innerHTML = `<div class="page-heading"><div><div class="eyebrow"><a href="/app/shipments" data-route="/app/shipments">SHIPMENTS</a> / ${escapeHtml(result.id)}</div><h1>${escapeHtml(result.id)} ${badge(result.status)}</h1><p>Order ${escapeHtml(result.order_id || '')} · ${escapeHtml(result.product || '')}</p></div><a class="button button-white" href="/app/shipments" data-route="/app/shipments">← All shipments</a></div><div class="detail-grid"><section class="panel detail-route"><div class="panel-heading"><div><h2>Delivery route</h2><p>Demo tracking · last updated ${escapeHtml(result.updated_at || 'unknown')}</p></div></div><div class="route-endpoints"><div><small>ORIGIN</small><b>${escapeHtml(result.origin || '—')}</b><span>${escapeHtml(result.supplier || '')}</span></div><div class="route-connector"><i></i><span>DEMO ROUTE</span></div><div><small>DESTINATION</small><b>${escapeHtml(result.destination || '—')}</b></div></div><div class="eta-box"><span>ESTIMATED ARRIVAL</span><b>${escapeHtml(result.estimated_delivery_at || 'Not available')}</b></div></section><section class="panel"><div class="panel-heading"><div><h2>Tracking timeline</h2><p>Recorded shipment events</p></div></div><div class="timeline">${events.length ? events.map(e => `<div class="timeline-item done"><i></i><span><b>${escapeHtml(e.status)}</b><small>${escapeHtml(e.description || '')}</small><em>${escapeHtml(e.event_time || '')} · ${escapeHtml(e.location || 'Demo event')}</em></span></div>`).join('') : '<p class="empty-state">No tracking events recorded yet.</p>'}</div></section></div><p class="data-note">Tracking events are simulated demo records; there is no live GPS or carrier connection.</p>`;
+    } else {
+      host.innerHTML = `<div class="page-heading"><div><div class="eyebrow">MOVEMENT & VISIBILITY</div><h1>Shipments</h1><p>Track status, estimated arrival, and shipment events.</p></div><span class="demo-tag">ROLE-SCOPED TRACKING</span></div><section class="panel full-panel"><div class="table-scroll"><table class="data-table"><thead><tr><th>SHIPMENT</th><th>ORDER</th><th>SUPPLIER</th><th>DESTINATION</th><th>STATUS</th><th>EST. ARRIVAL</th></tr></thead><tbody>${result.map(s => `<tr><td><a class="table-id" href="/app/shipments/${encodeURIComponent(s.id)}" data-route="/app/shipments/${encodeURIComponent(s.id)}">${escapeHtml(s.id)}</a><small>${escapeHtml(s.product || '')}</small></td><td>${escapeHtml(s.order_id || '—')}</td><td>${escapeHtml(s.supplier || '—')}</td><td>${escapeHtml(s.destination || '—')}</td><td>${badge(s.status)}</td><td>${escapeHtml(s.estimated_delivery_at || '—')}</td></tr>`).join('') || '<tr><td colspan="6">No shipments are assigned to this account.</td></tr>'}</tbody></table></div></section><p class="data-note">The API scopes visible shipments to your role or account. Seeded tracking is simulated.</p>`;
+    }
+    host.querySelectorAll('[data-route]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); go(el.dataset.route); }));
+  } catch (error) {
+    host.insertAdjacentHTML('afterbegin', `<div class="alert-banner"><span class="alert-symbol">!</span><div><b>Could not load shipment tracking</b><span>${escapeHtml(error.message)} Check that the API and MongoDB are running.</span></div></div>`);
+  }
 }
 
 function bindEvents() {

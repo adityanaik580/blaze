@@ -7,8 +7,8 @@ import hmac
 import json
 import os
 import secrets
-import sqlite3
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -16,11 +16,16 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
+from pymongo import MongoClient, ReturnDocument
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 ROOT = Path(__file__).resolve().parent
-DB_PATH = Path(os.getenv("SMARTSUPPLY_DB", ROOT / "smartsupply.db"))
+MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://127.0.0.1:27017")
+MONGODB_DATABASE = os.getenv("MONGODB_DATABASE", "smartsupply")
 SECRET = os.getenv("SMARTSUPPLY_SECRET", "local-demo-secret-change-before-deployment")
-app = FastAPI(title="SmartSupply AI API", version="1.0.0", description="Demo supply-chain API; simulated data, not live carrier or GPS data.")
+mongo_client = MongoClient(MONGODB_URI, serverSelectionTimeoutMS=5000)
+mongo_db = mongo_client[MONGODB_DATABASE]
+app = FastAPI(title="SmartSupply AI API", version="1.1.0", description="Demo supply-chain API; simulated data, not live carrier or GPS data.")
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "http://127.0.0.1:4173,http://localhost:4173").split(","), allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 bearer = HTTPBearer(auto_error=False)
 
@@ -55,21 +60,39 @@ DEMO_USERS = [
     ("customer@smartsupply.demo","Jamie Rivera","Customer",None,"customer@smartsupply.demo"),
 ]
 
-def connect():
-    db=sqlite3.connect(DB_PATH); db.row_factory=sqlite3.Row; return db
-
 def initialize():
-    with connect() as db:
-        db.execute("CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL,password_hash TEXT NOT NULL,supplier TEXT,customer_email TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
-        db.execute("CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY AUTOINCREMENT,sku TEXT NOT NULL,kind TEXT NOT NULL,quantity INTEGER NOT NULL,reason TEXT NOT NULL,created_by TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
-        db.execute("CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT,user_email TEXT,title TEXT NOT NULL,message TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP,read INTEGER DEFAULT 0)")
-        for email,name,role,supplier,customer in DEMO_USERS:
-            db.execute("INSERT OR IGNORE INTO users(email,name,role,password_hash,supplier,customer_email) VALUES(?,?,?,?,?,?)",(email,name,role,password_hash("demo1234"),supplier,customer))
+    mongo_db.users.create_index("email", unique=True)
+    mongo_db.movements.create_index([("sku", 1), ("created_at", -1)])
+    mongo_db.notifications.create_index([("user_email", 1), ("created_at", -1)])
+    for email,name,role,supplier,customer in DEMO_USERS:
+        mongo_db.users.update_one({"email":email},{"$setOnInsert":{"email":email,"name":name,"role":role,"password_hash":password_hash("demo1234"),"supplier":supplier,"customer_email":customer,"created_at":time.time()}},upsert=True)
+    for collection, key, seed_records in (("inventory","sku",INVENTORY),("shipments","id",SHIPMENTS),("suppliers","name",SUPPLIERS),("orders","id",ORDERS)):
+        for record in seed_records:
+            mongo_db[collection].update_one({key:record[key]},{"$setOnInsert":record},upsert=True)
+
+@asynccontextmanager
+async def lifespan(_app):
+    try:
+        mongo_client.admin.command("ping")
+        initialize()
+    except PyMongoError as exc:
+        raise RuntimeError("Cannot connect to MongoDB. Start MongoDB or set MONGODB_URI.") from exc
+    yield
+    mongo_client.close()
+
+app.router.lifespan_context = lifespan
+
+def records(table: str):
+    if table not in {"inventory", "shipments", "suppliers", "orders"}:
+        raise ValueError("Unknown seed table")
+    return list(mongo_db[table].find({}, {"_id":0}))
+
+def save_record(table: str, key: str, value: dict):
+    key_column={"inventory":"sku","shipments":"id","suppliers":"name","orders":"id"}[table]
+    mongo_db[table].update_one({key_column:key},{"$set":value})
 def password_hash(password: str, salt: bytes | None=None) -> str:
     salt=salt or secrets.token_bytes(16); digest=hashlib.pbkdf2_hmac("sha256",password.encode(),salt,240000)
     return base64.urlsafe_b64encode(salt).decode()+"."+base64.urlsafe_b64encode(digest).decode()
-
-initialize()
 
 def password_ok(password: str, stored: str) -> bool:
     salt,digest=stored.split("."); actual=password_hash(password,base64.urlsafe_b64decode(salt+"==")).split(".")[1]
@@ -87,9 +110,9 @@ def current_user(credentials: HTTPAuthorizationCredentials | None=Depends(bearer
         if not hmac.compare_digest(sig,expected): raise ValueError()
         payload=json.loads(base64.urlsafe_b64decode(body+"=="));
         if payload["exp"] < time.time(): raise ValueError()
-        with connect() as db: row=db.execute("SELECT * FROM users WHERE email=?",(payload["sub"],)).fetchone()
+        row=mongo_db.users.find_one({"email":payload["sub"]},{"_id":0})
         if not row: raise ValueError()
-        return dict(row)
+        return row
     except Exception: raise HTTPException(401,"Invalid or expired access token")
 
 def allow(user, *roles):
@@ -105,14 +128,13 @@ def health(): return {"status":"ok","mode":"demo","tracking":"simulated"}
 
 @app.post("/api/auth/signup",status_code=201)
 def signup(payload: SignUp):
-    with connect() as db:
-        if db.execute("SELECT 1 FROM users WHERE email=?",(payload.email.lower(),)).fetchone(): raise HTTPException(409,"An account with this email already exists")
-        db.execute("INSERT INTO users(email,name,role,password_hash) VALUES(?,?,?,?)",(payload.email.lower(),payload.name.strip(),payload.role,password_hash(payload.password)))
+    if mongo_db.users.find_one({"email":payload.email.lower()}): raise HTTPException(409,"An account with this email already exists")
+    mongo_db.users.insert_one({"email":payload.email.lower(),"name":payload.name.strip(),"role":payload.role,"password_hash":password_hash(payload.password),"supplier":None,"customer_email":None,"created_at":time.time()})
     return {"message":"Account created. Sign in to continue."}
 
 @app.post("/api/auth/signin")
 def signin(payload: SignIn):
-    with connect() as db: row=db.execute("SELECT * FROM users WHERE email=?",(payload.email.lower(),)).fetchone()
+    row=mongo_db.users.find_one({"email":payload.email.lower()},{"_id":0})
     if not row or not password_ok(payload.password,row["password_hash"]): raise HTTPException(401,"Email or password is incorrect")
     user={"name":row["name"],"email":row["email"],"role":row["role"]}
     return {"access_token":token_for(row["email"]),"token_type":"bearer","user":user,"demo":True}
@@ -122,24 +144,23 @@ def me(user=Depends(current_user)): return {k:user[k] for k in ("name","email","
 
 @app.get("/api/dashboard")
 def dashboard(user=Depends(current_user)):
-    shipments=visible_shipments(user); orders=visible_orders(user); inv=INVENTORY if user["role"] in ("Admin","Inventory Manager") else []
-    if user["role"]=="Supplier": orders=[o for o in orders if any(s["id"]==o["shipment_id"] and s["supplier"]==user["supplier"] for s in SHIPMENTS)]
+    shipments=visible_shipments(user); orders=visible_orders(user); inv=records("inventory") if user["role"] in ("Admin","Inventory Manager") else []
     if user["role"]=="Customer": inv=[]
     return {"role":user["role"],"shipments":len([s for s in shipments if s["status"] not in ("Delivered","Cancelled")]),"in_transit":len([s for s in shipments if s["status"] in ("In Transit","Dispatched","Out for Delivery")]),"delayed":len([s for s in shipments if s["status"] in ("Delayed","Exception")]),"orders":len(orders),"low_stock":len([p for p in inv if p["on_hand"]-p["reserved"]<p["reorder_level"]]),"recent_orders":orders[:5],"recent_shipments":shipments[:5]}
 
 def visible_shipments(user):
-    items=SHIPMENTS
+    items=records("shipments")
     if user["role"]=="Customer": items=[s for s in items if s["customer_email"]==user["customer_email"]]
     elif user["role"]=="Supplier": items=[s for s in items if s["supplier"]==user["supplier"]]
-    elif user["role"] not in ("Admin","Logistics Manager"): raise HTTPException(403,"Your role cannot access shipments")
+    elif user["role"] not in ("Admin","Logistics Manager","Inventory Manager"): raise HTTPException(403,"Your role cannot access shipments")
     return items
 
 def visible_orders(user):
-    items=ORDERS
+    items=records("orders")
     if user["role"]=="Customer": return [o for o in items if o["customer_email"]==user["customer_email"]]
     if user["role"] not in ("Admin","Logistics Manager","Inventory Manager","Supplier"): raise HTTPException(403,"Your role cannot access orders")
     if user["role"]=="Supplier":
-        supplier_shipments={s["id"] for s in SHIPMENTS if s["supplier"]==user["supplier"]}
+        supplier_shipments={s["id"] for s in records("shipments") if s["supplier"]==user["supplier"]}
         return [o for o in items if o["shipment_id"] in supplier_shipments]
     return items
 
@@ -156,42 +177,47 @@ def shipment_detail(shipment_id: str,user=Depends(current_user)):
 
 @app.patch("/api/shipments/{shipment_id}/status")
 def update_shipment(shipment_id: str,payload: StatusUpdate,user=Depends(current_user)):
-    allow(user,"Admin","Logistics Manager"); item=next((s for s in SHIPMENTS if s["id"]==shipment_id),None)
+    allow(user,"Admin","Logistics Manager"); item=next((s for s in records("shipments") if s["id"]==shipment_id),None)
     if not item: raise HTTPException(404,"Shipment not found")
     item["status"]=payload.status; item["updated_at"]=time.strftime("%Y-%m-%dT%H:%M:%S",time.gmtime()); item["events"].append({"status":payload.status,"description":"Status updated by authorized user","event_time":item["updated_at"],"location":"Operations update"})
+    save_record("shipments",shipment_id,item)
     return item
 
 @app.get("/api/inventory")
 def inventory(user=Depends(current_user)):
     allow(user,"Admin","Inventory Manager")
-    return [{**p,"available":p["on_hand"]-p["reserved"],"status":"out_of_stock" if p["on_hand"]-p["reserved"]<=0 else "low_stock" if p["on_hand"]-p["reserved"]<p["reorder_level"] else "healthy"} for p in INVENTORY]
+    return [{**p,"available":p["on_hand"]-p["reserved"],"status":"out_of_stock" if p["on_hand"]-p["reserved"]<=0 else "low_stock" if p["on_hand"]-p["reserved"]<p["reorder_level"] else "healthy"} for p in records("inventory")]
 
 @app.get("/api/inventory/{sku}/movements")
 def movements(sku: str,user=Depends(current_user)):
     allow(user,"Admin","Inventory Manager")
-    with connect() as db: return [dict(r) for r in db.execute("SELECT * FROM movements WHERE sku=? ORDER BY created_at DESC",(sku,))]
+    return list(mongo_db.movements.find({"sku":sku},{"_id":0}).sort("created_at",-1))
 
 @app.post("/api/inventory/{sku}/movements",status_code=201)
 def create_movement(sku: str,payload: Movement,user=Depends(current_user)):
-    allow(user,"Admin","Inventory Manager"); item=next((p for p in INVENTORY if p["sku"]==sku),None)
+    allow(user,"Admin","Inventory Manager"); item=next((p for p in records("inventory") if p["sku"]==sku),None)
     if not item: raise HTTPException(404,"Product not found")
     delta=payload.quantity if payload.kind=="received" else -payload.quantity if payload.kind=="dispatched" else payload.quantity
     if item["on_hand"]+delta<0: raise HTTPException(422,"Movement would make on-hand stock negative")
-    with connect() as db: cur=db.execute("INSERT INTO movements(sku,kind,quantity,reason,created_by) VALUES(?,?,?,?,?)",(sku,payload.kind,payload.quantity,payload.reason,user["email"]))
     item["on_hand"]+=delta
-    return {"id":cur.lastrowid,"sku":sku,"on_hand":item["on_hand"],"available":item["on_hand"]-item["reserved"]}
+    movement={"sku":sku,"kind":payload.kind,"quantity":payload.quantity,"reason":payload.reason,"created_by":user["email"],"created_at":time.time()}
+    mongo_db.movements.insert_one(movement)
+    save_record("inventory",sku,item)
+    return {"sku":sku,"on_hand":item["on_hand"],"available":item["on_hand"]-item["reserved"]}
 
 @app.get("/api/suppliers")
 def suppliers(user=Depends(current_user)):
     allow(user,"Admin","Logistics Manager","Inventory Manager")
-    if user["role"]=="Admin": return [{**s,"email":s["email"]} for s in SUPPLIERS]
-    return [{k:v for k,v in s.items() if k!="email"} for s in SUPPLIERS]
+    suppliers_list=records("suppliers")
+    if user["role"]=="Admin": return [{**s,"email":s["email"]} for s in suppliers_list]
+    return [{k:v for k,v in s.items() if k!="email"} for s in suppliers_list]
 
 @app.get("/api/suppliers/performance")
 def supplier_performance(user=Depends(current_user)):
-    if user["role"]=="Supplier": return [{k:v for k,v in s.items() if k!="email"} for s in SUPPLIERS if s["name"]==user["supplier"]]
+    suppliers_list=records("suppliers")
+    if user["role"]=="Supplier": return [{k:v for k,v in s.items() if k!="email"} for s in suppliers_list if s["name"]==user["supplier"]]
     allow(user,"Admin","Logistics Manager","Inventory Manager")
-    return [{**s,"calculation":"On-time completed deliveries / completed deliveries × 100; incomplete deliveries excluded"} for s in SUPPLIERS]
+    return [{**s,"calculation":"On-time completed deliveries / completed deliveries × 100; incomplete deliveries excluded"} for s in suppliers_list]
 
 @app.get("/api/orders")
 def orders(user=Depends(current_user)): return visible_orders(user)
@@ -199,7 +225,7 @@ def orders(user=Depends(current_user)): return visible_orders(user)
 @app.get("/api/distribution")
 def distribution(user=Depends(current_user)):
     allow(user,"Admin","Logistics Manager")
-    return {"tracking":"simulated demo events","shipments":SHIPMENTS,"routes":[{"route":"SEA → TAC","distance_miles":42,"planned_days":1,"actual_days":1.2},{"route":"PDX → SEA","distance_miles":174,"planned_days":2,"actual_days":2.8},{"route":"SPO → SEA","distance_miles":280,"planned_days":2,"actual_days":1.9}]}
+    return {"tracking":"simulated demo events","shipments":records("shipments"),"routes":[{"route":"SEA → TAC","distance_miles":42,"planned_days":1,"actual_days":1.2},{"route":"PDX → SEA","distance_miles":174,"planned_days":2,"actual_days":2.8},{"route":"SPO → SEA","distance_miles":280,"planned_days":2,"actual_days":1.9}]}
 
 @app.get("/api/ai/insights")
 def insights(user=Depends(current_user)):
@@ -209,4 +235,4 @@ def insights(user=Depends(current_user)):
 @app.get("/api/notifications")
 def notifications(user=Depends(current_user)):
     allow(user,"Admin","Logistics Manager","Inventory Manager","Supplier","Customer")
-    with connect() as db: return [dict(r) for r in db.execute("SELECT * FROM notifications WHERE user_email=? ORDER BY created_at DESC",(user["email"],))]
+    return list(mongo_db.notifications.find({"user_email":user["email"]},{"_id":0}).sort("created_at",-1))
