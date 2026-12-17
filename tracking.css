@@ -42,6 +42,7 @@
 .customer-live-page{display:flex;flex-direction:column;gap:13px}
 .customer-live-page>.page-heading{margin-bottom:0}
 .customer-tracking-status{display:flex;flex-direction:column;gap:7px;min-height:80px;justify-content:center;padding:17px;background:#fff;border:1px solid #e7ece6;border-radius:9px;color:#738077;font-size:10px}
+.customer-tracking-status[hidden],.customer-tracking-grid[hidden]{display:none!important}
 .customer-tracking-status b{color:#a9524b;font-size:10px}
 .customer-tracking-status span{font-size:9px}
 .customer-tracking-status button{margin-left:6px;border:0;background:none;color:#487352;font-weight:700;cursor:pointer}
